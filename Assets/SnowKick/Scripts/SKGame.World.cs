@@ -1,0 +1,703 @@
+// 맵 만들기: 땅과 눈, 나무와 울타리, 모닥불 광장, 상점, 붙일 물건, 마을 꾸미기
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using static SnowKick.Geo;
+
+namespace SnowKick
+{
+    public partial class SKGame
+    {
+        Transform mapRoot, villageRoot;
+        Mesh groundMesh; Texture2D maskTex; Color32[] maskPx; Vector3[] gVerts; float[] gBase; int[] gCell; float meshT;
+        Color32[] grassC, snowC, outC, iceC;
+        readonly List<Light> lamps = new List<Light>();
+        readonly List<Transform> flames = new List<Transform>();
+        Baker bk = new Baker();
+        const string SN = "#eef3ff";
+
+        // ── 시드가 있는 랜덤 (맵마다 같은 배치가 나오게) ──
+        long seed = 7;
+        float R1() { if (seed <= 0) seed = 12345; seed = (seed * 16807) % 2147483647; return (float)seed / 2147483647f; }
+
+        void put(string g, Matrix4x4 m, string c) => bk.Put(g, m, c);
+        void put(string g, Matrix4x4 m, Color c) => bk.Put(g, m, c);
+
+        public void BuildWorld()
+        {
+            if (mapRoot) Destroy(mapRoot.gameObject);
+            mapRoot = new GameObject("Map").transform; mapRoot.SetParent(worldRoot, false);
+            lamps.Clear(); flames.Clear(); OB.Clear(); objCache.Clear();
+            BuildGround();
+            BuildScenery();
+            BuildCamp();
+            BuildObjects();
+            if (!heroRoot) BuildHero();
+            if (!eggRoot) BuildSnowman();
+        }
+
+        // ───────── 땅과 눈 ─────────
+        void BuildGround()
+        {
+            var L = new List<float>();
+            for (float x = -80; x < -32; x += 2) L.Add(x);
+            for (float x = -32; x < 32; x += .5f) L.Add(x);
+            for (float x = 32; x <= 80; x += 2) L.Add(x);
+            int n = L.Count; float wz = MD.wz;
+            gVerts = new Vector3[n * n]; gBase = new float[n * n]; gCell = new int[n * n];
+            var uv = new Vector2[n * n]; var tri = new int[(n - 1) * (n - 1) * 6]; int k = 0;
+            for (int j = 0; j < n; j++) for (int i = 0; i < n; i++)
+                {
+                    float x = L[i], z = L[j] + wz; int o = j * n + i;
+                    float h = outH(x, z); gBase[o] = h; gVerts[o] = new Vector3(x, h, z);
+                    uv[o] = new Vector2((x + 32) / 64f, (z - wz + 32) / 64f);
+                    int ii = ci(x), jj = ci(z - wz);
+                    gCell[o] = ii >= 1 && jj >= 1 && ii < N && jj < N ? jj * N + ii : -1;
+                    if (i < n - 1 && j < n - 1) { tri[k++] = o; tri[k++] = o + n; tri[k++] = o + 1; tri[k++] = o + 1; tri[k++] = o + n; tri[k++] = o + n + 1; }
+                }
+            // 앞면 방향 맞추기 (위를 보게)
+            for (int t = 0; t < tri.Length; t += 3)
+            {
+                var c = Vector3.Cross(gVerts[tri[t + 1]] - gVerts[tri[t]], gVerts[tri[t + 2]] - gVerts[tri[t]]);
+                if (c.y < 0) { int s = tri[t + 1]; tri[t + 1] = tri[t + 2]; tri[t + 2] = s; }
+            }
+            groundMesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            groundMesh.vertices = gVerts; groundMesh.uv = uv; groundMesh.triangles = tri; groundMesh.RecalculateNormals(); groundMesh.RecalculateBounds();
+            groundMesh.MarkDynamic();
+            var go = new GameObject("땅과 눈"); go.transform.SetParent(mapRoot, false);
+            go.AddComponent<MeshFilter>().sharedMesh = groundMesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            maskTex = new Texture2D(TR, TR, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4 };
+            maskPx = new Color32[TR * TR];
+            var mat = new Material(Mats.Base); mat.color = Color.white; if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", maskTex);
+            mat.mainTexture = maskTex;
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", .18f);
+            mr.sharedMaterial = mat;
+            // 텍셀마다 색 미리 만들기 (512 x 512, 한 칸에 2 x 2 텍셀)
+            grassC = new Color32[TR * TR]; snowC = new Color32[TR * TR]; outC = new Color32[TR * TR]; iceC = new Color32[TR * TR]; tNoise = new float[TR * TR];
+            var sn = MD.sn;
+            for (int t = 0; t < TR * TR; t++)
+            {
+                float x = ((t % TR) + .5f) / TR * B.W - B.W / 2, z = ((t / TR) + .5f) / TR * B.W - B.W / 2 + wz;
+                float kn = vn(x * 3.1f, z * 3.1f) * .6f + vn(x * 9, z * 9) * .4f, gn = vn(x * 1.7f, z * 1.7f), g2 = vn(x * 14, z * 14);
+                tNoise[t] = vn(x * 2.3f + 11, z * 2.3f) * .65f + vn(x * 7.1f, z * 7.1f + 5) * .35f;
+                var gr = Color.Lerp(MD.gr1, MD.gr2, gn * .7f + g2 * .3f);
+                float cd = Hyp(x - .3f, z + .6f) + (kn - .5f) * 1.4f;
+                gr = Color.Lerp(Color.Lerp(new Color(.36f, .24f, .14f), new Color(.46f, .33f, .2f), g2), gr, Sm(3.1f, 4.5f, cd));
+                grassC[t] = G2c(gr);
+                var sc = Color.Lerp(new Color(.82f, .87f, 1), new Color(.94f, .96f, 1), kn); sc = new Color(sc.r * sn.r, sc.g * sn.g, sc.b * sn.b);
+                snowC[t] = G2c(sc);
+                outC[t] = G2c(new Color(sc.r * .66f, sc.g * .74f, sc.b * .9f) * (.92f + .08f * vn(x * .8f, z * .8f)));
+                iceC[t] = G2c(Color.Lerp(new Color(.48f, .74f, .96f), new Color(.70f, .89f, 1), kn) * .95f);
+            }
+            gF = new Vector2[gVerts.Length];
+            for (int o = 0; o < gVerts.Length; o++) gF[o] = new Vector2((gVerts[o].x + B.W / 2) / B.cell - .5f, (gVerts[o].z - wz + B.W / 2) / B.cell - .5f);
+            maskDirty = true; meshT = 0;
+            UpdateSnowMesh(1);
+        }
+        const int TR = 512;
+        float[] tNoise; readonly float[] soft = new float[N * N]; Vector2[] gF;
+        int dI0 = N, dJ0 = N, dI1 = -1, dJ1 = -1;
+        public void MarkCell(int q) { int i = q % N, j = q / N; if (i < dI0) dI0 = i; if (i > dI1) dI1 = i; if (j < dJ0) dJ0 = j; if (j > dJ1) dJ1 = j; }
+        static Color32 G2c(Color c) => new Color(Mathf.LinearToGammaSpace(Mathf.Clamp01(c.r)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.g)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.b)), 1);
+        float SoftAt(float fx, float fz)
+        {
+            int i = Mathf.FloorToInt(fx), j = Mathf.FloorToInt(fz); float u = fx - i, v = fz - j;
+            float a = SoftQ(i, j), b2 = SoftQ(i + 1, j), c = SoftQ(i, j + 1), d = SoftQ(i + 1, j + 1);
+            return Mix(Mix(a, b2, u), Mix(c, d, u), v);
+        }
+        float SoftQ(int i, int j) => i < 0 || j < 0 || i >= N || j >= N ? 1 : soft[j * N + i];
+
+        // 눈 경계를 부드럽게: 칸을 살짝 흐리게 한 뒤, 텍스처는 2배로 촘촘하게, 땅은 흐린 값으로 높이를 준다
+        void UpdateSnowMesh(float dt)
+        {
+            meshT -= dt; if (meshT > 0 || groundMesh == null) return;
+            bool full = maskDirty || hardDirty, part = dI1 >= 0;
+            if (!full && !part) return;
+            meshT = 1 / 15f;
+            int i0 = 0, j0 = 0, i1 = N - 1, j1 = N - 1;
+            if (!full) { i0 = Mathf.Max(0, dI0 - 3); j0 = Mathf.Max(0, dJ0 - 3); i1 = Mathf.Min(N - 1, dI1 + 3); j1 = Mathf.Min(N - 1, dJ1 + 3); }
+            maskDirty = hardDirty = false; dI0 = dJ0 = N; dI1 = dJ1 = -1;
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+                {
+                    float s = 0, w = 0;
+                    for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++)
+                        { float k = a == 0 && b == 0 ? 4 : a == 0 || b == 0 ? 2 : 1; int ii = i + a, jj = j + b; s += k * (ii < 0 || jj < 0 || ii >= N || jj >= N ? 1 : D(jj * N + ii)); w += k; }
+                    soft[j * N + i] = s / w;
+                }
+            int t0x = Mathf.Max(0, i0 * 2 - 1), t1x = Mathf.Min(TR - 1, i1 * 2 + 2), t0y = Mathf.Max(0, j0 * 2 - 1), t1y = Mathf.Min(TR - 1, j1 * 2 + 2);
+            for (int ty = t0y; ty <= t1y; ty++) for (int tx = t0x; tx <= t1x; tx++)
+                {
+                    int t = ty * TR + tx, q = (ty >> 1) * N + (tx >> 1);
+                    if (outA[q] == 1) { maskPx[t] = outC[t]; continue; }
+                    float f = SoftAt((tx + .5f) / 2 - .5f, (ty + .5f) / 2 - .5f), fn = f + (tNoise[t] - .5f) * .16f;
+                    float k = Sm(.44f, .54f, fn);
+                    var g = grassC[t];
+                    var sc = hard[q] > 0 ? iceC[t] : snowC[t];
+                    maskPx[t] = Color32.Lerp(g, sc, k);
+                }
+            maskTex.SetPixels32(maskPx); maskTex.Apply(false);
+            float fi0 = i0 - 1, fi1 = i1 + 1, fj0 = j0 - 1, fj1 = j1 + 1;
+            for (int o = 0; o < gVerts.Length; o++)
+            {
+                var c = gF[o];
+                if (!full && (c.x < fi0 || c.x > fi1 || c.y < fj0 || c.y > fj1)) continue;
+                float f = gCell[o] < 0 ? 1 : SoftAt(c.x, c.y); f = Sm(.3f, .7f, f);
+                gVerts[o].y = gBase[o] + f * .14f;
+            }
+            groundMesh.vertices = gVerts; groundMesh.RecalculateNormals(); groundMesh.RecalculateBounds();
+        }
+        float D(int q) => q < 0 || q >= N * N ? 1 : outA[q] == 1 ? 1 : disp[q] / 255f;
+
+        // ───────── 풍경 ─────────
+        string[][] GT = {
+            new[]{"#3d9067","#49a073","#35845f","#58ad7c"}, new[]{"#317a5c","#3e8a67","#2d6e58","#4b9a6d"}, new[]{"#3d9067","#49a073","#58ad7c","#68b985"},
+            new[]{"#367068","#3f7f76","#306561","#4b8c82"}, new[]{"#3b6d86","#477e97","#34617a","#5590a5"}};
+        string Gt() => GT[Mathf.Clamp(MD.vb, 0, 4)][Mathf.Clamp(Mathf.FloorToInt(R1() * 4), 0, 3)];
+
+        void Tree(float x, float z, float k, bool far, float h0 = float.NaN)
+        {
+            float h = float.IsNaN(h0) ? outH(x, z) : h0; string S1 = far ? "low" : "mid"; float a = R1() * 6;
+            put("tap", M(T(x, h - .1f, z), Sc(.24f * k, .85f * k, .24f * k)), "#8d5b3b");
+            if (!far) for (int r = 0; r < 3; r++) { float q = a + r * 2.09f; put("low", M(T(x + Mathf.Cos(q) * .2f * k, h + .04f, z + Mathf.Sin(q) * .2f * k), RY(-q), Sc(.17f * k, .09f * k, .1f * k)), "#7c4e33"); }
+            for (int t = 0; t < 4; t++)
+            {
+                float w = (1.26f - t * .28f) * k, y = h + (.84f + t * .55f) * k, ox = (R1() - .5f) * .06f * k;
+                put(S1, M(T(x + ox, y, z), RY(a + t), Sc(w, .5f * k, w)), Gt());
+                put(S1, M(T(x + ox, y + .2f * k, z - .02f), RY(a + t * 2), Sc(w * .86f, .33f * k, w * .86f)), SN);
+                if (!far) { int n = 6 - t; for (int j = 0; j < n; j++) { float q = a + t * .7f + j * 6.283f / n; put("tiny", M(T(x + ox + Mathf.Cos(q) * w * .8f, y + .1f * k, z + Mathf.Sin(q) * w * .8f), Sc(.15f * k * (1 - t * .12f), .12f * k, .15f * k * (1 - t * .12f))), SN); } }
+            }
+            put(S1, M(T(x, h + 2.95f * k, z), Sc(.24f * k, .3f * k, .24f * k)), SN);
+            if (!far) put("tiny", M(T(x, h + 3.24f * k, z), Sc(.1f * k)), SN);
+        }
+        void Bloom(float x, float z, float k, string[] cs, bool far, float h0 = float.NaN)
+        {
+            cs = cs ?? new[] { "#ffd9e8", "#ffeef6", "#e6e4ff" };
+            float h = float.IsNaN(h0) ? outH(x, z) : h0; string S1 = far ? "low" : "mid"; const string wd = "#8d7a86";
+            put("tap", M(T(x, h - .1f, z), Sc(.17f * k, 1.25f * k, .17f * k)), wd);
+            for (int i = 0; i < 6; i++)
+            {
+                float a = i * 1.05f + R1() * .5f, l = (.9f + R1() * .4f) * k; var q = M(T(x, h + (.85f + i * .1f) * k, z), RY(a), RZ(-.75f));
+                put("tap", M(q, Sc(.06f * k, l, .06f * k)), wd);
+                float ex = x + Mathf.Cos(a) * Mathf.Sin(.75f) * l, ez = z - Mathf.Sin(a) * Mathf.Sin(.75f) * l, ey = h + (.85f + i * .1f) * k + Mathf.Cos(.75f) * l;
+                for (int j = 0; j < (far ? 2 : 3); j++) put(S1, M(T(ex + (R1() - .5f) * .5f * k, ey + (R1() - .2f) * .4f * k, ez + (R1() - .5f) * .5f * k), Sc((.3f + R1() * .2f) * k)), cs[(i + j) % 3]);
+            }
+            put(S1, M(T(x, h + 2 * k, z), Sc(.6f * k, .48f * k, .6f * k)), cs[1]);
+        }
+        void Birch(float x, float z, float k, bool far, float h0 = float.NaN)
+        {
+            float h = float.IsNaN(h0) ? outH(x, z) : h0;
+            put("tap", M(T(x, h - .1f, z), Sc(.13f * k, 3.3f * k, .11f * k)), "#f4f1ea");
+            for (int i = 0; i < 8; i++) put("box", M(T(x, h + (.25f + i * .4f) * k, z), RY(i * 1.9f), T(.11f * k, 0, 0), Sc(.035f * k, .05f * k, .1f * k)), "#2c2630");
+            for (int i = 0; i < 5; i++) { var q = M(T(x, h + (1.5f + i * .33f) * k, z), RY(i * 1.3f + R1()), RZ(-.8f)); put("tap", M(q, Sc(.035f * k, .85f * k, .035f * k)), "#e8e2d6"); }
+            put(far ? "low" : "mid", M(T(x, h + 3.2f * k, z), Sc(.45f * k, .28f * k, .45f * k)), SN);
+        }
+        void Bush(float x, float z, float k, float h0 = float.NaN)
+        {
+            float h = float.IsNaN(h0) ? outH(x, z) : h0; var gt = GT[Mathf.Clamp(MD.vb, 0, 4)];
+            for (int q = 0; q < 5; q++) { float a = q * 1.26f + R1() * .4f, r = (q == 4 ? 0 : .36f) * k, y = q == 4 ? .34f : .2f; put("mid", M(T(x + Mathf.Cos(a) * r, h + y * k, z + Mathf.Sin(a) * r), Sc(.44f * k, .38f * k, .44f * k)), gt[q % 4]); put("mid", M(T(x + Mathf.Cos(a) * r, h + (y + .17f) * k, z + Mathf.Sin(a) * r), Sc(.36f * k, .24f * k, .36f * k)), SN); }
+            for (int q = 0; q < 9; q++) { float a = q * .7f + R1() * .3f, r = (.48f + R1() * .18f) * k, y = (.16f + R1() * .22f) * k; put("low", M(T(x + Mathf.Cos(a) * r, h + y, z + Mathf.Sin(a) * r), Sc(.075f * k)), "#e8413c"); }
+        }
+        void Post(float x, float z)
+        {
+            float h = outH(x, z);
+            put("cyl", M(T(x, h, z), Sc(.06f, 1.75f, .06f)), "#5f5566"); put("cyl", M(T(x, h + 1.7f, z), Sc(.16f, .34f, .16f)), "#ffe9b8");
+            put("cone", M(T(x, h + 2.02f, z), Sc(.26f, .2f, .26f)), "#5f5566"); put("mid", M(T(x, h + 2.14f, z), Sc(.2f, .09f, .2f)), SN);
+            AddLamp(x, h + 1.87f, z, 4);
+        }
+        void AddLamp(float x, float y, float z, float range)
+        {
+            if (lamps.Count >= 10) return;
+            var g = new GameObject("등불 빛"); g.transform.SetParent(mapRoot, false); g.transform.localPosition = new Vector3(x, y, z);
+            var l = g.AddComponent<Light>(); l.type = LightType.Point; l.color = new Color(1, .7f, .35f); l.range = range; l.intensity = 0; l.shadows = LightShadows.None;
+            lamps.Add(l);
+        }
+        void SetLampsNight(float nt) { foreach (var l in lamps) if (l) l.intensity = nt * 2.2f; }
+        void Cabin(float x, float z, float a, string c1, string c2, float k = 1)
+        {
+            if (PlaceModel("cabin", x, outH(x, z) - .1f, z, 3.8f * k, false, a)) return;
+            float h = outH(x, z) - .15f;
+            Matrix4x4 q(float X, float Y, float Z, params Matrix4x4[] m) { var r = M(T(x, h, z), RY(a), Sc(k), T(X, Y, Z)); foreach (var mm in m) r = r * mm; return r; }
+            put("box", q(0, .95f, 0, Sc(3.4f, 2.2f, 2.8f)), c1);
+            for (int i = 0; i < 5; i++) put("box", q(0, .25f + i * .4f, 1.42f, Sc(3.42f, .05f, .04f)), c2);
+            foreach (var s in new[] { -1f, 1f })
+            {
+                put("box", q(0, 2.55f, s * .82f, RX(s * .72f), Sc(4, .16f, 2.3f)), c2); put("box", q(0, 2.7f, s * .8f, RX(s * .72f), Sc(4.1f, .26f, 2.2f)), SN);
+                put("box", q(1.05f * s, 1.1f, 1.44f, Sc(.75f, .75f, .06f)), "#ffd98a"); put("box", q(1.05f * s, 1.1f, 1.48f, Sc(.06f, .78f, .05f)), c2);
+            }
+            for (int i = 0; i < 8; i++) put("mid", q(-1.85f + i * .53f, 3.42f, 0, Sc(.38f, .2f, .4f)), SN);
+            put("box", q(0, .75f, 1.45f, Sc(.7f, 1.5f, .08f)), c2); put("box", q(1.1f, 3.5f, -.5f, Sc(.5f, 1.3f, .5f)), "#a5897e"); put("mid", q(1.1f, 4.18f, -.5f, Sc(.36f, .16f, .36f)), SN);
+        }
+        void Pond(float x, float z, float r)
+        {
+            float h = outH(x, z); put("cyl", M(T(x, h + .26f, z), Sc(r, .06f, r * .7f)), "#a9d9f2");
+            for (int i = 0; i < 16; i++) { float a = i / 16f * 6.283f; put("mid", M(T(x + Mathf.Cos(a) * r * 1.02f, h + .26f, z + Mathf.Sin(a) * r * .72f), Sc(.5f + R1() * .3f, .24f, .42f)), SN); }
+        }
+        void Rock(float x, float z, float k, float h0 = float.NaN)
+        {
+            float h = float.IsNaN(h0) ? outH(x, z) : h0; string[] C = { "#9aa5bd", "#8c97b0", "#a8b3c9" }; string c = C[Mathf.FloorToInt(R1() * 3) % 3]; float a = R1() * 6;
+            put("mid", M(T(x, h + .22f * k, z), RY(a), Sc(k, .66f * k, .85f * k)), c);
+            put("mid", M(T(x + Mathf.Cos(a) * .75f * k, h + .12f * k, z - Mathf.Sin(a) * .75f * k), RY(a), Sc(.42f * k, .3f * k, .38f * k)), C[(Mathf.FloorToInt(a) + 1) % 3]);
+            put("low", M(T(x - Mathf.Cos(a) * .7f * k, h + .06f * k, z + Mathf.Sin(a) * .6f * k), Sc(.22f * k, .15f * k, .2f * k)), c);
+            put("mid", M(T(x - .05f * k, h + .7f * k, z), RY(a), Sc(k * .66f, .24f * k, .54f * k)), SN);
+        }
+        void Ice(float x, float z, float k, float h0 = float.NaN)
+        {
+            float h = float.IsNaN(h0) ? outH(x, z) : h0; string[] C = { "#9fd6f2", "#b7c8f7", "#8fe0dd" };
+            for (int i = 0; i < 4; i++) put("cone", M(T(x + (R1() - .5f) * k * .7f, h - .05f, z + (R1() - .5f) * k * .5f), RZ((R1() - .5f) * .8f), RX((R1() - .5f) * .6f), Sc(.2f * k, (.7f + R1() * .9f) * k, .2f * k)), C[i % 3]);
+        }
+
+        List<Vector2> Contour(float off, float st)
+        {
+            Vector3 g(float x, float z) { const float e = .02f; float s = sd(x, z); return new Vector3((sd(x + e, z) - s) / e, (sd(x, z + e) - s) / e, s); }
+            float X = 0, Z = MD.wz + 36; int guard = 0;
+            while (sd(X, Z) > off && guard++ < 4000) Z -= .05f;
+            float x0 = X, z0 = Z; var p = new List<Vector2>();
+            for (int i = 0; i < 900; i++)
+            {
+                p.Add(new Vector2(X, Z)); var q = g(X, Z); float l = Mathf.Max(1e-4f, Hyp(q.x, q.y));
+                X -= q.y / l * st; Z += q.x / l * st;
+                for (int k = 0; k < 3; k++) { var w = g(X, Z); X -= w.x * (w.z - off); Z -= w.y * (w.z - off); }
+                if (i > 3 && Hyp(X - x0, Z - z0) < st * .75f) break;
+            }
+            return p;
+        }
+        void Ring(int n, float off, Action<float, float, int> f) { var c = Contour(off, 1); if (c.Count == 0) return; for (int i = 0; i < n; i++) { var v = c[Mathf.FloorToInt((float)i / n * c.Count)]; f(v.x, v.y, i); } }
+        void Rail(Vector2 v, Vector2 w, float y, float a, float b, string c, float k = 1)
+        {
+            var A = new Vector3(v.x, outH(v.x, v.y) + y, v.y); var C = new Vector3(w.x, outH(w.x, w.y) + y, w.y);
+            float dx = C.x - A.x, dy = C.y - A.y, dz = C.z - A.z, L = Hyp(dx, dz);
+            put("box", M(T((A.x + C.x) / 2, (A.y + C.y) / 2, (A.z + C.z) / 2), RY(Mathf.Atan2(dx, dz)), RX(-Mathf.Atan2(dy, L)), Sc(a, b, Hyp(L, dy) * k)), c);
+        }
+
+        void BuildScenery()
+        {
+            int VM = MD.vb; bk.Clear(); seed = 7 + MI * 131; float wz = MD.wz;
+            int nT = new[] { 140, 170, 110, 110, 100 }[VM];
+            for (int i = 0, n = 0; n < nT && i < 4000; i++)
+            {
+                float x = (R1() - .5f) * 118, z = wz - 4 + (R1() - .5f) * 112, s = sd(x, z);
+                if (s < 2.8f || sd(x, z - 3) < .8f && s < 7 || sd(x, z - 7) < -1) continue;
+                n++; float k = .85f + R1() * .75f;
+                bool bl = VM == 1 ? n % 3 == 0 : VM == 2 ? n % 5 == 0 : false;
+                if (PlaceModel(bl ? "bloom" : "pine", x, outH(x, z) - .05f, z, (bl ? 3.6f : 3.3f) * k, true, R1() * 6.28f)) continue;
+                if (bl) Bloom(x, z, k * 1.15f, VM == 2 ? new[] { "#ffe3c9", "#fff3e4", "#ffd2d8" } : null, s > 5);
+                else Tree(x, z, k, s > 5);
+            }
+            int nR = new[] { 46, 50, 60, 150, 150 }[VM];
+            for (int i = 0; i < nR; i++)
+            {
+                float x = (R1() - .5f) * 84, z = wz + (R1() - .5f) * 84, s = sd(x, z);
+                if (s < 1.6f || s > 18) continue;
+                float k = .4f + R1() * (VM > 2 ? 1.3f : .7f);
+                if (VM == 4 && i % 3 == 0) { if (!PlaceModel("ice", x, outH(x, z) - .05f, z, 1.4f * (k + .4f), true, R1() * 6.28f)) Ice(x, z, k + .4f); }
+                else if (i % 2 == 1 || VM > 2) { if (!PlaceModel("rock", x, outH(x, z), z, 2 * k, false, R1() * 6.28f)) Rock(x, z, k); }
+                else { if (!PlaceModel("bush", x, outH(x, z), z, 1.6f * (k + .35f), false, R1() * 6.28f)) Bush(x, z, k + .35f); }
+            }
+            // 테두리: 맵 1~3은 울타리, 맵 4~5는 말뚝과 밧줄
+            var ps = Contour(.4f, VM > 2 ? 1.6f : 2);
+            for (int i = 0; i < ps.Count; i++)
+            {
+                var v = ps[i]; var w = ps[(i + 1) % ps.Count]; float h = outH(v.x, v.y);
+                if ((w - v).magnitude > 4) continue;
+                if (VM < 3)
+                {
+                    put("cyl", M(T(v.x, h, v.y), Sc(.085f, .72f, .085f)), "#a87c55"); put("low", M(T(v.x, h + .74f, v.y), Sc(.13f, .08f, .13f)), SN);
+                    Rail(v, w, .34f, .05f, .075f, "#bb8d62"); Rail(v, w, .58f, .05f, .075f, "#bb8d62"); Rail(v, w, .63f, .07f, .04f, SN, .8f);
+                }
+                else if (i % 2 == 0)
+                {
+                    put("cyl", M(T(v.x, h, v.y), Sc(.06f, .95f, .06f)), VM == 4 ? "#8fa6c4" : "#8b6a4c"); put("low", M(T(v.x, h + .97f, v.y), Sc(.1f, .07f, .1f)), VM == 4 ? "#9fe8ff" : SN);
+                    var w2 = ps[(i + 2) % ps.Count]; if ((w2 - v).magnitude < 6) Rail(v, w2, .75f, .035f, .035f, "#c9a878");
+                }
+                else if (VM == 4 && i % 3 == 1) Ice(v.x, v.y, .45f); else Rock(v.x, v.y, .42f + R1() * .25f);
+            }
+            if (MI == 0) { Cabin(-10, -25, .12f, "#b98258", "#7d4c2b"); Cabin(12, -26, -.2f, "#c9785e", "#8a4636", .9f); Pond(25, -8, 4); Ring(14, 1, (x, z, i) => { if (i % 2 == 1) Post(x, z); }); }
+            if (MI == 1) { Cabin(-17, -26, .2f, "#8fa58a", "#5b4632"); Ring(16, 1.1f, (x, z, i) => { if (i % 2 == 1) Post(x, z); }); }
+            if (MI == 2)
+            {
+                Cabin(-16, -27, .2f, "#e2a78a", "#8a5a44"); Cabin(-4, -28, 0, "#9db4cf", "#5a6b86"); Cabin(9, -28, -.1f, "#e8c47e", "#8a6434"); Cabin(21, -25, -.35f, "#c98a9c", "#7a4a5c");
+                Pond(-27, 6, 4.5f); Ring(14, 1.1f, (x, z, i) => { if (i % 2 == 1) Post(x, z); });
+                float wx = 27, wz2 = -13, hh = outH(wx, wz2); put("tap", M(T(wx, hh - .2f, wz2), Sc(1.5f, 5, 1.5f)), "#f4ead8"); put("cone", M(T(wx, hh + 4.7f, wz2), Sc(1.4f, 1.5f, 1.4f)), "#c9584a"); put("mid", M(T(wx, hh + 5.5f, wz2), Sc(.9f, .5f, .9f)), SN);
+                put("box", M(T(wx, hh + 1, wz2 + 1.4f), Sc(.8f, 1.6f, .1f)), "#8a5a44");
+                for (int i = 0; i < 4; i++) put("box", M(T(wx, hh + 4.3f, wz2 + 1.45f), RZ(i * Mathf.PI / 2 + .4f), T(0, 1.6f, 0), Sc(.55f, 2.6f, .06f)), "#fff8ea");
+            }
+            if (MI == 3)
+            {
+                Ring(26, 1.4f, (x, z, i) => { if (i % 3 == 0) Post(x, z); });
+                Cabin(32, 12, -.8f, "#8f96a8", "#4d566b", .9f);
+                float x0 = -30, z0 = -16, h0 = outH(x0, z0);
+                for (int i = 0; i < 9; i++) { put("tap", M(T(x0 - 3 + i * .75f, h0 - .3f, z0 + Mathf.Sin(i) * .4f), Sc(.6f, 4.2f + Mathf.Sin(i * 2) * 1.2f, .5f)), new[] { "#bfe3f7", "#a5d4f0", "#d4efff" }[i % 3]); put("mid", M(T(x0 - 3 + i * .75f, h0 + 3.9f + Mathf.Sin(i * 2) * 1.2f, z0), Sc(.75f, .4f, .7f)), SN); }
+                foreach (var p in new[] { new Vector2(-8, 10), new Vector2(8, 9.5f), new Vector2(2, -11), new Vector2(-14, -10) })
+                {
+                    float hh = outH(p.x, p.y);
+                    for (int i = 0; i < 5; i++) { put("low", M(T(p.x + (i - 2) * 1.2f, hh + .8f, p.y + (R1() - .5f)), RY(i), Sc(1.1f, 1.3f + R1() * .6f, .9f)), new[] { "#8a94ab", "#79839b" }[i % 2]); put("mid", M(T(p.x + (i - 2) * 1.2f, hh + 1.9f, p.y), Sc(.95f, .35f, .75f)), SN); }
+                }
+            }
+            if (MI == 4)
+            {
+                Ring(34, 1.3f, (x, z, i) => { if (i % 4 == 0) Post(x, z); else if (i % 4 == 2) Ice(x, z, 1.5f); });
+                foreach (var p in new[] { new Vector2(-24, -12), new Vector2(25, -24), new Vector2(-22, -36), new Vector2(22, -42) }) { Ice(p.x, p.y, 3.4f); Ice(p.x + 1.4f, p.y + .8f, 2.2f); }
+                foreach (var q in new[] { -14.5f, -24f, -33.5f }) foreach (var e in new[] { -1f, 1f }) { float x = 0; int guard = 0; while (sd(x, q) < -1 && guard++ < 200) x += e * .2f; Post(x, q); }
+            }
+            bk.Make("풍경", mapRoot);
+        }
+
+        // ───────── 모닥불 광장과 상점 ─────────
+        void BuildCamp()
+        {
+            bk.Clear();
+            float fx0 = B.FIRE.x, fz0 = B.FIRE.y;
+            if (!PlaceModel("campfire", fx0, 0, fz0, 1.5f, false))
+            for (int i = 0; i < 11; i++) { float a = i / 11f * 2 * Mathf.PI; put("low", M(T(fx0 + Mathf.Cos(a) * .62f, .08f, fz0 + Mathf.Sin(a) * .62f), RY(a), Sc(.17f, .14f, .15f)), i % 2 == 1 ? "#8b8f9c" : "#a3a4ad"); }
+            if (LoadModel("campfire") == null) for (int i = 0; i < 5; i++) { float a = i / 5f * 2 * Mathf.PI; put("cyl", M(T(fx0 + Mathf.Cos(a) * .4f, .06f, fz0 + Mathf.Sin(a) * .4f), RY(-a), RZ(.95f), Sc(.07f, .62f, .07f)), "#74492c"); }
+            foreach (var p in new[] { new Vector3(-2.7f, .5f, .1f), new Vector3(-.9f, -2.1f, 1.45f) })
+            {
+                put("cyl", M(T(p.x, .2f, p.y - .6f), RY(p.z), RX(Mathf.PI / 2), Sc(.2f, 1.3f, .2f)), "#8b5e3c");
+                put("low", M(T(p.x + Mathf.Sin(p.z) * .6f, .37f, p.y - .6f + Mathf.Cos(p.z) * .6f), RY(p.z), Sc(.16f, .07f, .5f)), SN);
+            }
+            { long sv = seed; if (!PlaceModel("decotree", B.DECO.x, outH(B.DECO.x, B.DECO.y), B.DECO.y, 3.4f * B.DECOK, true)) Tree(B.DECO.x, B.DECO.y, B.DECOK, false); seed = sv; }
+            // 상점
+            float sx = B.SHOP.x, sz = B.SHOP.y;
+            Matrix4x4 at(float x, float y, float z, params Matrix4x4[] m) { var r = T(sx + x, y, sz + z); foreach (var mm in m) r = r * mm; return r; }
+            if (!PlaceModel("shop", sx, 0, sz - .1f, 3.4f, false))
+            {
+            const string wd = "#a96f42", dk = "#7d4c2b", lt = "#d59c62";
+            put("box", at(0, .06f, 0, Sc(3.3f, .12f, 2)), dk); put("box", at(0, 1.05f, -.85f, Sc(3, 2, .12f)), wd);
+            foreach (var s in new[] { -1f, 1f }) { put("box", at(1.45f * s, 1.05f, -.35f, Sc(.12f, 2, 1)), wd); put("box", at(1.48f * s, 1.05f, .72f, Sc(.14f, 2, .14f)), dk); }
+            put("box", at(0, .45f, .6f, Sc(3, .75f, .4f)), lt);
+            for (int i = 0; i < 7; i++) put("box", at(-1.2f + i * .4f, .45f, .81f, Sc(.03f, .7f, .02f)), wd);
+            put("box", at(0, .86f, .64f, Sc(3.2f, .08f, .62f)), dk); put("box", at(0, 1.42f, -.65f, Sc(2.8f, .06f, .34f)), dk);
+            for (int i = 0; i < 8; i++) { float x = -1.4f + i * .4f; put("box", at(x, 1.78f, 1.02f, RX(.5f), Sc(.4f, .05f, .85f)), i % 2 == 1 ? "#fff4df" : "#5f97d4"); put("sph", at(x, 1.58f, 1.38f, Sc(.2f, .1f, .05f)), i % 2 == 1 ? "#fff4df" : "#5f97d4"); }
+            foreach (var s in new[] { -1f, 1f }) put("box", at(0, 2.42f, -.1f + s * .58f, RX(s * .55f), Sc(3.5f, .12f, 1.45f)), dk);
+            foreach (var s in new[] { -1f, 1f }) put("box", at(0, 2.53f, -.1f + s * .57f, RX(s * .55f), Sc(3.6f, .17f, 1.4f)), SN);
+            for (int i = 0; i < 9; i++) put("low", at(-1.65f + i * .41f, 2.84f, -.1f, Sc(.32f, .15f, .3f)), SN);
+            for (int i = 0; i < 10; i++) put("low", at(-1.7f + i * .378f, 2.22f, 1.06f, Sc(.23f, .12f + .04f * (i % 3), .13f)), SN);
+            string[][] gd = { new[] { "sph", "#e0656c" }, new[] { "box", "#5b8fd6" }, new[] { "sph", "#57ab4c" }, new[] { "cyl", "#d4674b" }, new[] { "sph", "#f7f1e4" }, new[] { "cyl", "#4b9bd0" }, new[] { "sph", "#f2b93d" }, new[] { "sph", "#8f3f5c" } };
+            for (int i = 0; i < 8; i++)
+            {
+                float x = -1.2f + i * .34f; string g = gd[i][0];
+                put(g, at(x, g == "sph" ? 1 : g == "box" ? .99f : .9f, .66f, Sc(g == "box" ? .2f : .1f, g == "cyl" ? .2f : g == "box" ? .18f : .1f, g == "box" ? .2f : .1f)), gd[i][1]);
+                put(gd[7 - i][0], at(x, 1.55f, -.62f, Sc(.1f, .13f, .1f)), gd[7 - i][1]);
+            }
+            foreach (var s in new[] { -1f, 1f }) { put("cyl", at(1.62f * s, 1.5f, .95f, Sc(.1f, .22f, .1f)), "#ffd27a"); put("cone", at(1.62f * s, 1.71f, .95f, Sc(.15f, .12f, .15f)), dk); }
+            put("tap", at(2.05f, 0, .5f, Sc(.3f, .6f, .3f)), wd); put("low", at(2.05f, .62f, .5f, Sc(.28f, .1f, .28f)), SN); put("box", at(-2.02f, .24f, .45f, RY(.3f), Sc(.5f, .48f, .5f)), lt);
+            }
+            bk.Make("모닥불 광장과 상점", mapRoot);
+            AddLamp(sx, 1.6f, sz + 1.4f, 3);
+            // 불꽃 (움직임)
+            var fr = Part.Pivot(mapRoot, "불꽃", new Vector3(fx0, .16f, fz0));
+            for (int i = 0; i < 5; i++) flames.Add(Part.Add(fr, "cone", i == 0 ? "#ffc13b" : "#ff7a1f", Vector3.zero, Vector3.one));
+        }
+
+        void DrawFire(float t)
+        {
+            for (int i = 0; i < flames.Count; i++)
+            {
+                var f = flames[i]; if (!f) continue;
+                float a = i * 1.257f + t * .6f, q = i > 0 ? .16f : 0, s = (i > 0 ? .17f : .26f) * (.85f + .2f * Mathf.Sin(t * 11 + i * 2));
+                f.localPosition = new Vector3(Mathf.Cos(a) * q, 0, Mathf.Sin(a) * q);
+                f.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(t * 7 + i) * 7);
+                f.localScale = new Vector3(s, (i > 0 ? .6f : .95f) * (.85f + .2f * Mathf.Sin(t * 13 + i * 3)), s);
+            }
+            if (Rnd < .4f) Puff(B.FIRE.x + (Rnd - .5f) * .3f, .5f, B.FIRE.y + (Rnd - .5f) * .3f, 1, PFire, .2f, 1.8f, .03f, .8f);
+        }
+
+        // ───────── 붙일 물건 ─────────
+        readonly Dictionary<string, (Mesh, Material[])> objCache = new Dictionary<string, (Mesh, Material[])>();
+        public GameObject MakeObjVisual(string t, Transform parent)
+        {
+            if (!objCache.TryGetValue(t, out var c))
+            {
+                var keep = bk; bk = new Baker(); long sv = seed; seed = 99 + (t.Length * 131 + t[0] * 7) % 1000;
+                BakeObj(t);
+                var me = bk.Build(out var mats); c = (me, mats); objCache[t] = c;
+                bk = keep; seed = sv;
+            }
+            var mgo = ObjModel(t, parent, c.Item1);
+            if (mgo != null) return mgo;
+            var go = new GameObject(TY.D.ContainsKey(t) ? TY.D[t].n : t);
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = c.Item1;
+            go.AddComponent<MeshRenderer>().sharedMaterials = c.Item2;
+            return go;
+        }
+        void Spot(float cx0, float cy, float cz0, float a, float b, float c, float dx, float dy, float dz, float r, string col)
+        {
+            var d = new Vector3(dx, dy, dz).normalized; var n = new Vector3(d.x / a, d.y / b, d.z / c).normalized;
+            put("low", M(T(cx0 + a * d.x, cy + b * d.y, cz0 + c * d.z), UpTo(n), Sc(r, r * .28f, r)), col);
+        }
+        void Shroom(float k, string c)
+        {
+            put("rnd", M(T(0, .05f * k, 0), Sc(.11f * k, .08f * k, .11f * k)), "#fff1dc"); put("tap", Sc(.09f * k, .32f * k, .09f * k), "#fff1dc");
+            put("cyl", M(T(0, .28f * k, 0), Sc(.235f * k, .03f * k, .235f * k)), "#f0d2b0"); put("dome", M(T(0, .29f * k, 0), Sc(.26f * k, .22f * k, .26f * k)), c);
+            foreach (var s in new[] { new Vector4(0, 1, 0, .06f), new Vector4(.8f, .55f, 0, .05f), new Vector4(-.5f, .6f, .6f, .045f), new Vector4(-.4f, .55f, -.7f, .05f), new Vector4(.3f, .5f, .85f, .04f), new Vector4(.45f, .6f, -.7f, .04f), new Vector4(-.9f, .4f, 0, .04f) })
+                Spot(0, .29f * k, 0, .26f * k, .22f * k, .26f * k, s.x, s.y, s.z, s.w * k, "#fffaf0");
+        }
+        public void MiniMan(Matrix4x4 m, float k, string col, bool zz = false)
+        {
+            m = m * Sc(k);
+            put("sph", M(m, T(0, .45f, 0), Sc(.5f)), "#f4f7ff"); put("sph", M(m, T(0, 1.12f, 0), Sc(.34f)), "#f4f7ff"); put("cyl", M(m, T(0, .84f, 0), Sc(.33f, .1f, .33f)), col);
+            foreach (var s in new[] { -1f, 1f }) put("low", M(m, T(.12f * s, 1.18f, .3f), Sc(.045f, zz ? .012f : .055f, .03f)), "#2c2630");
+            put("cone", M(m, T(0, 1.1f, .3f), RX(Mathf.PI / 2), Sc(.05f, .24f, .05f)), "#f08a2c");
+            put("sph", M(m, T(0, 1.42f, -.03f), Sc(.27f, .17f, .27f)), col); put("low", M(m, T(0, 1.6f, -.03f), Sc(.09f)), "#fff4df");
+        }
+        void StarD(Matrix4x4 m)
+        {
+            for (int i = 0; i < 5; i++) put("cone", M(m, RZ(i * 1.2566f), Sc(.36f, 1, .2f)), "#ffd84a");
+            put("sph", M(m, Sc(.42f, .42f, .25f)), "#ffe58a");
+        }
+        void BakeObj(string t)
+        {
+            int VM = MD.vb;
+            switch (t)
+            {
+                case "coin":
+                    put("cyl2", M(T(0, -.01f, 0), Sc(.2f, .075f, .2f)), "#e3910f"); put("cyl2", M(T(0, -.015f, 0), Sc(.165f, .095f, .165f)), "#ffd23f");
+                    for (int i = 0; i < 5; i++) put("cone", M(T(0, .082f, 0), RY(i * 1.2566f), RX(Mathf.PI / 2), Sc(.045f, .1f, .012f)), "#f2a516");
+                    put("box", M(T(-.08f, .07f, .07f), RY(.8f), Sc(.025f, .01f, .09f)), "#fffbe8"); break;
+                case "cone":
+                    put("rnd", M(T(0, .18f, 0), Sc(.1f, .16f, .1f)), "#6a3d22");
+                    { string[] C = { "#a8683a", "#c07e46", "#93572f" }; for (int i = 0; i < 6; i++) { float tt2 = i / 5f, y = .05f + tt2 * .26f, r = .04f + Mathf.Sin(.3f + tt2 * 2.5f) * .095f; int n = i > 4 ? 5 : 7; for (int j = 0; j < n; j++) { float a = j / (float)n * 6.283f + i * .45f; put("low", M(T(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r), RY(-a), RZ(-.35f), Sc(.06f, .032f, .05f)), C[(i + j) % 3]); } } }
+                    put("rnd", M(T(0, .33f, 0), Sc(.075f, .04f, .075f)), "#f6f9ff"); put("cyl", M(T(0, .33f, 0), RZ(.3f), Sc(.013f, .07f, .013f)), "#5a3a22"); break;
+                case "acorn":
+                    put("rnd", M(T(0, .15f, 0), Sc(.125f, .15f, .125f)), "#d88b3a"); put("cone", M(T(0, .03f, 0), RX(Mathf.PI), Sc(.03f, .04f, .03f)), "#7a4a22");
+                    put("rnd", M(T(0, .245f, 0), Sc(.148f, .085f, .148f)), "#7c4c24");
+                    for (int i = 0; i < 14; i++) { float a = i * 2.4f; Spot(0, .245f, 0, .148f, .085f, .148f, Mathf.Cos(a), i < 8 ? .15f : .75f, Mathf.Sin(a), .035f, "#94602f"); }
+                    put("cyl", M(T(0, .31f, 0), RZ(-.4f), Sc(.022f, .085f, .022f)), "#5a361b"); break;
+                case "mush": Shroom(1.15f, "#e0483e"); break;
+                case "mush2": Shroom(2.5f, "#e0483e"); put("mid", M(T(0, 1.24f, 0), Sc(.38f, .1f, .38f)), SN); break;
+                case "orn":
+                    { string c = new[] { "#e0483e", "#4b9bd0", "#57ab4c", "#f2b93d", "#a77fe0" }[VM]; put("rnd", M(T(0, .19f, 0), Sc(.18f)), c); put("cyl2", M(T(0, .18f, 0), Sc(.185f, .035f, .185f)), "#fff4df"); put("cyl2", M(T(0, .24f, 0), Sc(.17f, .018f, .17f)), "#fff4df"); put("tiny", M(T(-.07f, .27f, .12f), Sc(.04f, .05f, .03f)), "#ffffff"); put("cyl", M(T(0, .34f, 0), Sc(.05f, .06f, .05f)), "#f0c24a"); }
+                    break;
+                case "glv":
+                    put("rnd", M(T(0, .13f, .05f), Sc(.15f, .1f, .2f)), "#e86a72"); put("rnd", M(T(.15f, .12f, -.02f), RY(.6f), Sc(.065f, .065f, .11f)), "#e86a72");
+                    for (int i = 0; i < 3; i++) put("box", M(T(0, .2f, .12f - i * .08f), Sc(.2f, .012f, .03f)), "#fff4df");
+                    put("rnd", M(T(0, .13f, -.17f), Sc(.17f, .13f, .07f)), "#fffaf2"); break;
+                case "candy":
+                    for (int i = 0; i < 8; i++) put("cyl2", M(T(0, i * .068f, 0), RY(i * .4f), Sc(.048f, .07f, .048f)), i % 2 == 1 ? "#fffaf4" : "#e8413c");
+                    for (int i = 0; i < 9; i++) { float a = i / 8f * Mathf.PI; put("mid", M(T(.11f - Mathf.Cos(a) * .11f, .56f + Mathf.Sin(a) * .11f, 0), Sc(.055f)), i % 2 == 1 ? "#e8413c" : "#fffaf4"); }
+                    foreach (var e in new[] { -1f, 1f }) put("rnd", M(T(.05f * e, .42f, .03f), RZ(-.9f * e), Sc(.06f, .035f, .03f)), "#57ab4c"); break;
+                case "star":
+                    for (int i = 0; i < 5; i++) put("rnd", M(T(0, .3f, 0), RZ(i * 1.2566f), T(0, .13f, 0), Sc(.075f, .14f, .065f)), "#ffd84a");
+                    put("rnd", M(T(0, .3f, 0), Sc(.13f, .13f, .085f)), "#ffe27a");
+                    foreach (var e in new[] { -1f, 1f }) { put("tiny", M(T(.045f * e, .32f, .08f), Sc(.018f, .026f, .01f)), "#4a3020"); put("tiny", M(T(.085f * e, .285f, .074f), Sc(.024f, .014f, .01f)), "#ff9a86"); }
+                    break;
+                case "duck":
+                    put("rnd", M(T(0, .17f, 0), Sc(.21f, .16f, .27f)), "#ffd23f"); put("rnd", M(T(0, .42f, .12f), Sc(.15f)), "#ffd23f"); put("rnd", M(T(0, .28f, -.24f), RX(.7f), Sc(.07f, .05f, .11f)), "#ffd23f");
+                    foreach (var e in new[] { -1f, 1f }) { put("rnd", M(T(.19f * e, .2f, -.01f), RZ(.3f * e), Sc(.05f, .1f, .16f)), "#ffc31a"); put("rnd", M(T(.06f * e, .46f, .25f), Sc(.024f, .032f, .016f)), "#2c2630"); }
+                    put("rnd", M(T(0, .39f, .27f), Sc(.085f, .032f, .09f)), "#f5862a"); break;
+                case "shovel":
+                    { var q = M(T(0, .2f, 0), RX(-.5f)); put("cyl", M(q, Sc(.035f, .95f, .035f)), "#b57f49"); put("box", M(q, T(0, .97f, 0), Sc(.24f, .06f, .06f)), "#8a5c35"); put("box", M(q, T(0, -.06f, 0), Sc(.42f, .42f, .05f)), "#4b9bd0"); }
+                    break;
+                case "gift":
+                    { string c = new[] { "#57ab4c", "#a77fe0", "#e0656c", "#4b9bd0", "#6a7fe0" }[VM]; put("box", M(T(0, .25f, 0), Sc(.5f)), c); put("box", M(T(0, .51f, 0), Sc(.54f, .05f, .54f)), c); put("box", M(T(0, .26f, 0), Sc(.52f, .52f, .11f)), "#ffd23f"); put("box", M(T(0, .26f, 0), Sc(.11f, .52f, .52f)), "#ffd23f"); foreach (var e in new[] { -1f, 1f }) put("rnd", M(T(.11f * e, .6f, 0), RZ(-.55f * e), Sc(.13f, .075f, .06f)), "#ffd23f"); put("rnd", M(T(0, .57f, 0), Sc(.055f)), "#f2b93d"); }
+                    break;
+                case "mini": MiniMan(Matrix4x4.identity, .72f, new[] { "#e0483e", "#57ab4c", "#f2b93d", "#5b8fd6", "#b07fe0" }[VM]); break;
+                case "bench":
+                    for (int i = 0; i < 3; i++) put("box", M(T(0, .42f, -.16f + i * .17f), Sc(1.4f, .06f, .14f)), "#b57f49");
+                    for (int i = 0; i < 2; i++) put("box", M(T(0, .62f + i * .2f, -.27f), RX(-.12f), Sc(1.4f, .14f, .05f)), "#c98f58");
+                    foreach (var e in new[] { -1f, 1f }) { put("box", M(T(.58f * e, .2f, 0), Sc(.07f, .42f, .4f)), "#59616c"); put("box", M(T(.58f * e, .62f, -.3f), Sc(.07f, .5f, .05f)), "#59616c"); }
+                    put("mid", M(T(0, .48f, 0), Sc(.6f, .08f, .2f)), SN); break;
+                case "tree": Tree(0, 0, 1, false, 0); break;
+                case "bloom": Bloom(0, 0, 1, VM == 2 ? new[] { "#ffe3c9", "#fff3e4", "#ffd2d8" } : VM == 4 ? new[] { "#d6e4ff", "#ecebff", "#c9f0ff" } : null, false, 0); break;
+                case "birch": Birch(0, 0, 1, false, 0); break;
+                case "bush": Bush(0, 0, 1, 0); break;
+                case "rock": Rock(0, 0, 1, 0); break;
+                case "ice": Ice(0, 0, 1, 0); break;
+                case "drift": { float k = .75f, a = R1() * 6; put("mid", M(T(0, .06f, 0), RY(a), Sc(1.1f * k, .34f * k, .62f * k)), SN); put("mid", M(T(Mathf.Cos(a) * .6f * k, .04f, -Mathf.Sin(a) * .6f * k), RY(a), Sc(.7f * k, .24f * k, .5f * k)), SN); } break;
+                case "stump":
+                    put("cyl2", Sc(.38f, .5f, .38f), "#8b5a3a");
+                    for (int i = 0; i < 8; i++) { float a = i * .785f; put("box", M(T(Mathf.Cos(a) * .375f, .25f, Mathf.Sin(a) * .375f), RY(-a), Sc(.03f, .45f, .1f)), "#744a2e"); }
+                    put("cyl2", M(T(0, .5f, 0), Sc(.35f, .012f, .35f)), "#e9c58f"); put("cyl2", M(T(0, .505f, 0), Sc(.24f, .012f, .24f)), "#d4a86e"); put("mid", M(T(.08f, .56f, -.05f), Sc(.26f, .1f, .24f)), SN);
+                    put("tap", M(T(.33f, .18f, .18f), Sc(.035f, .1f, .035f)), "#fff1dc"); put("dome", M(T(.33f, .27f, .18f), Sc(.08f, .065f, .08f)), "#e8473f"); break;
+                case "sled":
+                    { Matrix4x4 q(float X, float Y, float Z, params Matrix4x4[] m) { var r = T(X, Y + .2f, Z); foreach (var mm in m) r = r * mm; return r; }
+                        foreach (var e in new[] { -1f, 1f }) { put("box", q(0, .06f, .28f * e, Sc(1.5f, .06f, .06f)), "#8a4636"); put("box", q(.8f, .16f, .28f * e, RZ(.8f), Sc(.34f, .06f, .06f)), "#8a4636"); }
+                        for (int i = 0; i < 3; i++) put("box", q(0, .25f, (i - 1) * .24f, Sc(1.3f, .06f, .2f)), "#e0584e"); }
+                    break;
+                case "sign":
+                    put("cyl", Sc(.06f, 1.15f, .06f), "#8b5e3c"); put("box", M(T(0, 1, .05f), Sc(1, .36f, .07f)), "#c99a63");
+                    put("cone", M(T(0, 1, .05f), T(.5f, 0, 0), RZ(-Mathf.PI / 2), Sc(.25f, .26f, .04f)), "#c99a63"); put("mid", M(T(0, 1.22f, .05f), Sc(.5f, .07f, .12f)), SN); break;
+                default: put("sph", Sc(.2f), "#ffffff"); break;
+            }
+        }
+
+        Ob AddOb(string t, float x, float z, float k = 1)
+        {
+            var q = TY.D[t]; var o = new Ob { i = OB.Count, t = t, x = x, z = z, ox = x, oz = z, k = k, a = R1() * 6.283f, r = q.r * k, need = q.need * k };
+            OB.Add(o); o.tr = MakeObjVisual(t, mapRoot).transform; PlaceOb(o); return o;
+        }
+        void PlaceOb(Ob o)
+        {
+            if (o.s != 0) { if (o.tr) { Destroy(o.tr.gameObject); o.tr = null; } return; }
+            if (!o.tr) return;
+            o.tr.SetParent(mapRoot, false);
+            o.tr.localPosition = new Vector3(o.x, outH(o.x, o.z), o.z); o.tr.localRotation = Quaternion.Euler(0, o.a * Mathf.Rad2Deg, 0); o.tr.localScale = Vector3.one * o.k;
+        }
+        bool Free(float x, float z, float r) => sd(x, z) < -r && Hyp(x, z) > B.CAMP + r + 1;
+
+        void BuildObjects()
+        {
+            seed = 99 + MI * 57; float wz = MD.wz;
+            var trees = new List<Vector2>();
+            if (MI == 1) for (int i = 0; i < 900 && trees.Count < 34; i++)
+                {
+                    float x = (R1() - .5f) * 44, z = (R1() - .5f) * 38;
+                    if (!Free(x, z, 1.6f)) continue; bool bad = false; foreach (var t in trees) if ((t - new Vector2(x, z)).magnitude < 3.1f) { bad = true; break; }
+                    if (bad) continue; float k = .72f + R1() * .36f; trees.Add(new Vector2(x, z)); AddOb(trees.Count % 3 != 2 ? "tree" : "bloom", x, z, k);
+                }
+            if (MI == 2) foreach (var p in new[] { new Vector3(-10, -13, .8f), new Vector3(-8.2f, -14.6f, .6f), new Vector3(13, 12, .8f), new Vector3(14.8f, 13, .65f), new Vector3(-14.5f, 5.4f, .6f), new Vector3(9.4f, -12.8f, .6f), new Vector3(-3, -16, .7f), new Vector3(3, 16, .7f), new Vector3(17, 3, .6f), new Vector3(-18, -3, .7f) })
+                    AddOb(p.z > .64f ? "bloom" : "bush", p.x, p.y, p.z > .64f ? p.z * 1.2f : p.z * 1.3f);
+            if (MI == 3) for (int i = 0, n = 0; i < 600 && n < 22; i++) { float x = (R1() - .5f) * 54, z = (R1() - .5f) * 54, s = sd(x, z); if (s > -.6f || s < -2.4f || Hyp(x, z) < 9) continue; n++; AddOb("rock", x, z, .45f + R1() * .4f); }
+            if (MI == 4)
+            {
+                for (int i = 0, n = 0; i < 500 && n < 16; i++) { float x = (R1() - .5f) * 22, z = -8 - R1() * 32; if (sd(x, z) > -3.2f || Hyp(x, z) < 9) continue; n++; if (n % 3 > 0) AddOb("ice", x, z, .7f + R1() * .5f); else AddOb("tree", x, z, .7f + R1() * .2f); }
+                for (int i = 0, n = 0; i < 600 && n < 20; i++) { float x = (R1() - .5f) * 30, z = wz + (R1() - .5f) * 62, s = sd(x, z); if (s > -.6f || s < -2.8f || Hyp(x, z) < 8 || Hyp(x - Maps.TOP.x, z - Maps.TOP.y) < 4) continue; n++; if (n % 2 == 1) AddOb("ice", x, z, .7f + R1() * .4f); else AddOb("rock", x, z, .5f + R1() * .3f); }
+            }
+            foreach (var kv in MD.list)
+            {
+                string t = kv.Key; var q = TY.D[t]; int n = Mathf.RoundToInt(kv.Value.x); float k0 = kv.Value.y;
+                for (int i = 0, m = 0; i < 1500 && m < n; i++)
+                {
+                    float x = (R1() - .5f) * 58, z = wz + (R1() - .5f) * 60, k = k0 * (q.need > 1.4f ? .85f + R1() * .35f : .92f + R1() * .2f), r = q.r * k;
+                    if (!Free(x, z, Mathf.Max(.6f, r + .2f))) continue;
+                    if (q.need > 1 && Hyp(x, z) < B.CAMP + (q.need > 1.6f ? 4.5f : 3)) continue;
+                    if (MI == 0 && Hyp(x - B.EGG.x, z - B.EGG.y) < 3) continue;
+                    bool bad = false; foreach (var o in OB) if (Hyp(x - o.x, z - o.z) < r + o.r + .55f) { bad = true; break; }
+                    if (bad) continue;
+                    AddOb(t, x, z, k); m++;
+                }
+            }
+        }
+
+        // ───────── 마을 꾸미기: 모은 장식이 광장 트리와 마을에 놓인다 ─────────
+        static readonly Dictionary<string, Vector2> VPOS = new Dictionary<string, Vector2> {
+            ["bench"] = new Vector2(2.3f, 1.9f), ["wood"] = new Vector2(3.5f, 1.8f), ["man"] = new Vector2(1.4f, 3.9f), ["gift"] = new Vector2(-3.3f, 2.7f), ["h1"] = new Vector2(-3.0f, -3.4f),
+            ["h2"] = new Vector2(4.1f, .2f), ["h3"] = new Vector2(-4.3f, .2f), ["mail"] = new Vector2(-1.6f, -3.9f), ["sign"] = new Vector2(-.6f, 4.8f), ["sled"] = new Vector2(3.3f, 3.5f),
+            ["birdh"] = new Vector2(-1.9f, 3.9f), ["fountain"] = new Vector2(1.0f, 2.5f), ["family"] = new Vector2(2.6f, -.5f) };
+        static readonly Dictionary<string, float> VR = new Dictionary<string, float> { ["h1"] = 1.05f, ["h2"] = 1.05f, ["h3"] = 1.05f, ["bench"] = .8f, ["fountain"] = .75f, ["family"] = .6f };
+        bool PlOn(string id) { var d = Dex.All.Find(e => e.t == "v" && e.k == id); if (d == null) return false; int ix = Dex.Index(d.r, d.i); return S.dex[ix] > 0 && !S.hid[ix]; }
+        public int DexN { get { int n = 0; foreach (var v in S.dex) if (v > 0) n++; return n; } }
+        public string VillageLevel
+        {
+            get
+            {
+                int n = 0; foreach (var d in Dex.All) if (d.t == "v" && S.dex[Dex.Index(d.r, d.i)] > 0) n++;
+                string[] L = { "빈 광장", "작은 쉼터", "반짝이는 캠프", "작은 마을", "눈꽃 마을", "눈꽃 마을 축제" };
+                return L[n >= 30 ? 5 : n >= 20 ? 4 : n >= 10 ? 3 : n >= 4 ? 2 : n >= 1 ? 1 : 0];
+            }
+        }
+        static List<Vector3> dspot;
+        static List<Vector3> DSpot
+        {
+            get
+            {
+                if (dspot != null) return dspot;
+                var L = new List<Vector3>(); float k = B.DECOK; int[] ns = { 8, 7, 5, 4 };
+                for (int t = 0; t < 4; t++) { float w = (1.26f - t * .28f) * k * .93f, y = (.8f + t * .55f) * k; for (int j = 0; j < ns[t]; j++) { float a = j * 6.283f / ns[t] + t * .55f + .3f; L.Add(new Vector3(Mathf.Cos(a) * w, y, Mathf.Sin(a) * w)); } }
+                dspot = new List<Vector3>(); for (int i = 0; i < L.Count; i++) dspot.Add(L[(i * 7) % L.Count]);
+                return dspot;
+            }
+        }
+
+        public void RefreshVillage()
+        {
+            if (worldRoot == null) return;
+            if (villageRoot) Destroy(villageRoot.gameObject);
+            var keep = bk; bk = new Baker(); long sv = seed; seed = 5;
+            villageBlock.Clear();
+            float dx0 = B.DECO.x, dz0 = B.DECO.y, h = outH(dx0, dz0), K = B.DECOK;
+            // 트리 장식
+            int oi = 0;
+            foreach (var d in Dex.All)
+            {
+                if (d.t != "o") continue;
+                int ix = Dex.Index(d.r, d.i); var p = DSpot[oi % DSpot.Count]; oi++;
+                if (S.dex[ix] == 0 || S.hid[ix]) continue;
+                var m = M(T(dx0 + p.x, h + p.y, dz0 + p.z), RY(Mathf.Atan2(p.x, p.z)));
+                Orn(m, d.k, d.c);
+            }
+            void spiral(int n, float turns, float ph, Action<float, float, float, int> f) { for (int i = 0; i < n; i++) { float u = (float)i / n, a = u * 6.283f * turns + ph, w = (1.3f - u * 1.02f) * K, y = h + (.72f + u * 1.9f) * K; f(dx0 + Mathf.Cos(a) * w, y, dz0 + Mathf.Sin(a) * w, i); } }
+            if (PlOn("ribbon")) spiral(70, 2.4f, 1.2f, (X, Y, Z, i) => put("sph", M(T(X, Y, Z), Sc(.1f, .05f, .1f)), "#e0483e"));
+            if (PlOn("garland")) spiral(80, 3, 3.4f, (X, Y, Z, i) => put("sph", M(T(X, Y, Z), Sc(.045f)), "#f2b93d"));
+            if (PlOn("aurora")) spiral(34, 3.6f, .6f, (X, Y, Z, i) => put("tiny", M(T(X, Y, Z), Sc(.07f)), new[] { "#7fe0c4", "#b48af0", "#6ad1ff", "#ff8fae", "#ffd23f" }[i % 5]));
+            if (PlOn("tglit")) spiral(36, 5.3f, 2, (X, Y, Z, i) => put("tiny", M(T(X, Y + .05f, Z), Sc(.05f)), "#ffffff"));
+            if (PlOn("tlit")) spiral(28, 3.2f, 0, (X, Y, Z, i) => put("tiny", M(T(X, Y, Z), Sc(.06f)), new[] { "#ffd23f", "#6ad1ff", "#ff8fae", "#8be37a" }[i % 4]));
+            float top = h + (.84f + 3 * .55f) * K + .72f;
+            if (PlOn("crown")) StarD(M(T(dx0, top + .05f, dz0), Sc(.34f))); else if (PlOn("topper")) StarD(M(T(dx0, top, dz0), Sc(.26f)));
+            // 마을 장식
+            Matrix4x4 A(float x, float z, params Matrix4x4[] m) { var r = T(x, outH(x, z), z); foreach (var mm in m) r = r * mm; return r; }
+            float toFire(Vector2 p) => Mathf.Atan2(B.FIRE.x - p.x, B.FIRE.y - p.y);
+            void block(string id) { if (VPOS.TryGetValue(id, out var p)) villageBlock.Add(new Vector3(p.x, p.y, VR.TryGetValue(id, out var r) ? r : .5f)); }
+            if (PlOn("h1")) { var p = VPOS["h1"]; Cottage(p.x, p.y, toFire(p), "#e9d6c0", "#c76b5a", "#8a5a44"); block("h1"); }
+            if (PlOn("h2")) { var p = VPOS["h2"]; Cottage(p.x, p.y, toFire(p), "#dfe8f5", "#5f87c4", "#4a5f86"); block("h2"); }
+            if (PlOn("h3")) { var p = VPOS["h3"]; Cottage(p.x, p.y, toFire(p), "#f2ead8", "#58b7a0", "#3f6f66"); block("h3"); }
+            if (PlOn("bench")) { var p = VPOS["bench"]; var m = A(p.x, p.y, RY(toFire(p))); put("box", M(m, T(0, .42f, 0), Sc(1.4f, .08f, .42f)), "#a96f42"); put("box", M(m, T(0, .78f, -.2f), Sc(1.4f, .34f, .07f)), "#a96f42"); foreach (var s in new[] { -1f, 1f }) foreach (var f in new[] { -1f, 1f }) put("cyl", M(m, T(.6f * s, .2f, .15f * f), Sc(.05f, .42f, .05f)), "#7d4c2b"); put("low", M(m, T(-.2f, .48f, 0), Sc(.5f, .05f, .17f)), "#f4f7ff"); block("bench"); }
+            if (PlOn("wood")) { var p = VPOS["wood"]; var w2 = A(p.x, p.y, RY(.9f)); for (int i = 0; i < 6; i++) { int r = i < 3 ? 0 : i < 5 ? 1 : 2; float o = (i < 3 ? i - 1 : i < 5 ? i - 3.5f : 0) * .2f; put("cyl", M(w2, T(o, .1f + r * .17f, 0), RX(Mathf.PI / 2), Sc(.09f, .5f, .09f)), i % 2 == 1 ? "#8b5e3c" : "#a06c45"); } put("low", M(w2, T(0, .5f, 0), Sc(.3f, .05f, .28f)), "#f4f7ff"); block("wood"); }
+            if (PlOn("man")) { var p = VPOS["man"]; var m = A(p.x, p.y, RY(-.3f)); put("sph", M(m, T(0, .36f, 0), Sc(.4f)), "#f4f7ff"); put("sph", M(m, T(0, .86f, 0), Sc(.28f)), "#f4f7ff"); put("sph", M(m, T(0, 1.22f, 0), Sc(.2f)), "#f4f7ff"); put("cyl", M(m, T(0, 1.03f, 0), Sc(.24f, .06f, .24f)), "#7fd6c4"); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s, 1.27f, .17f), Sc(.025f)), "#2c2630"); put("cone", M(m, T(0, 1.2f, .2f), RX(Mathf.PI / 2), Sc(.04f, .18f, .04f)), "#f08a2c"); put("cyl", M(m, T(0, 1.38f, 0), Sc(.16f, .03f, .16f)), "#34415f"); put("cyl", M(m, T(0, 1.5f, 0), Sc(.1f, .15f, .1f)), "#34415f"); block("man"); }
+            if (PlOn("gift")) { var p = VPOS["gift"]; var G = new[] { new Vector3(.95f, .55f, .34f), new Vector3(-.9f, .75f, .3f), new Vector3(.25f, 1.15f, .26f), new Vector3(1.1f, -.35f, .28f), new Vector3(-.4f, 1.05f, .2f) }; string[][] C = { new[] { "#e0483e", "#ffd23f" }, new[] { "#6ad1ff", "#eef3ff" }, new[] { "#8be37a", "#e0483e" }, new[] { "#b48af0", "#ffd23f" }, new[] { "#ffd23f", "#e0483e" } }; for (int i = 0; i < 5; i++) { float kk = G[i].z; var m = A(p.x + G[i].x, p.y + G[i].y, RY(i * .7f), T(0, kk / 2, 0)); put("box", M(m, Sc(kk)), C[i][0]); put("box", M(m, Sc(kk * 1.02f, kk * 1.02f, kk * .2f)), C[i][1]); put("box", M(m, Sc(kk * .2f, kk * 1.02f, kk * 1.02f)), C[i][1]); } }
+            if (PlOn("mail")) { var p = VPOS["mail"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, T(0, .4f, 0), Sc(.06f, .8f, .06f)), "#5a4a44"); put("box", M(m, T(0, 1, 0), Sc(.36f, .36f, .5f)), "#e0483e"); put("cyl", M(m, T(0, 1.18f, -.25f), RX(Mathf.PI / 2), Sc(.18f, .5f, .18f)), "#e0483e"); put("low", M(m, T(0, 1.35f, 0), Sc(.2f, .06f, .27f)), "#f4f7ff"); block("mail"); }
+            if (PlOn("sign")) { var p = VPOS["sign"]; var g = A(p.x, p.y, RY(.1f)); foreach (var s in new[] { -1f, 1f }) put("cyl", M(g, T(.55f * s, 0, 0), Sc(.05f, 1.15f, .05f)), "#7d4c2b"); put("box", M(g, T(0, .95f, 0), Sc(1.35f, .42f, .07f)), "#a96f42"); put("box", M(g, T(0, .95f, .04f), Sc(1.2f, .3f, .02f)), "#c99a63"); put("low", M(g, T(0, 1.2f, 0), Sc(.7f, .06f, .08f)), "#f4f7ff"); block("sign"); }
+            if (PlOn("sled")) { var p = VPOS["sled"]; var m = A(p.x, p.y, RY(-.6f)); foreach (var s in new[] { -1f, 1f }) put("box", M(m, T(.28f * s, .05f, 0), Sc(.05f, .05f, 1.1f)), "#8a5a34"); put("box", M(m, T(0, .27f, -.05f), Sc(.66f, .06f, .9f)), "#e0483e"); put("box", M(m, T(0, .45f, -.5f), Sc(.66f, .3f, .05f)), "#e0483e"); }
+            if (PlOn("birdh")) { var p = VPOS["birdh"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, Sc(.05f, 1.2f, .05f)), "#7d4c2b"); put("box", M(m, T(0, 1.35f, 0), Sc(.34f, .32f, .3f)), "#e9d6c0"); foreach (var s in new[] { -1f, 1f }) { put("box", M(m, T(.11f * s, 1.58f, 0), RZ(-s * .75f), Sc(.3f, .04f, .38f)), "#c76b5a"); put("box", M(m, T(.09f * s, 1.62f, 0), RZ(-s * .75f), Sc(.22f, .03f, .4f)), "#f4f7ff"); } put("sph", M(m, T(0, 1.38f, .16f), Sc(.06f, .06f, .02f)), "#3a2a22"); put("sph", M(m, T(.06f, 1.29f, .26f), Sc(.06f, .05f, .07f)), "#e0483e"); block("birdh"); }
+            if (PlOn("fountain")) { var p = VPOS["fountain"]; var m = A(p.x, p.y); put("cyl", M(m, Sc(.72f, .25f, .72f)), "#b7c3d6"); put("cyl", M(m, T(0, .25f, 0), Sc(.62f, .03f, .62f)), "#cfe9ff"); put("cyl", M(m, T(0, .25f, 0), Sc(.12f, .6f, .12f)), "#c9d3e0"); put("cyl", M(m, T(0, .82f, 0), Sc(.34f, .08f, .34f)), "#b7c3d6"); put("sph", M(m, T(0, 1.08f, 0), Sc(.12f, .16f, .12f)), "#dff3ff"); block("fountain"); }
+            if (PlOn("family")) { var p = VPOS["family"]; float a = toFire(p); void sm(Matrix4x4 m, float k, string sc) { put("sph", M(m, T(0, .36f * k, 0), Sc(.4f * k)), "#f4f7ff"); put("sph", M(m, T(0, .86f * k, 0), Sc(.28f * k)), "#f4f7ff"); put("cyl", M(m, T(0, 1.04f * k, 0), Sc(.24f * k, .06f * k, .24f * k)), sc); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s * k, .92f * k, .25f * k), Sc(.025f * k)), "#2c2630"); put("cone", M(m, T(0, .86f * k, .27f * k), RX(Mathf.PI / 2), Sc(.035f * k, .15f * k, .035f * k)), "#f08a2c"); } sm(A(p.x - .3f, p.y, RY(a)), 1.2f, "#e0483e"); sm(A(p.x + .35f, p.y + .15f, RY(a)), .8f, "#ffd23f"); block("family"); }
+            if (PlOn("lamp") || PlOn("alamp")) for (int i = 0; i < 10; i++)
+                {
+                    float a = i / 10f * 6.283f + .2f, x = Mathf.Cos(a) * 4.7f, z = Mathf.Sin(a) * 4.7f;
+                    if (Hyp(x - B.SHOP.x, z - B.SHOP.y) < 2.4f || Hyp(x - B.DECO.x, z - B.DECO.y) < 1.6f || Mathf.Abs(x + .9f) < 1.8f && z < -3.5f) continue;
+                    var m = A(x, z); put("cyl", M(m, Sc(.045f, 1.1f, .045f)), "#34415f"); put("box", M(m, T(0, 1.2f, 0), Sc(.2f, .26f, .2f)), PlOn("alamp") ? new[] { "#7fe0c4", "#b48af0", "#6ad1ff", "#ff8fae" }[i % 4] : "#ffe9b0"); put("cone", M(m, T(0, 1.33f, 0), Sc(.16f, .12f, .16f)), "#34415f");
+                }
+            if (PlOn("bulb")) foreach (var p in new[] { new Vector2(-4.3f, -2.6f), new Vector2(-4.6f, 2.4f), new Vector2(4.6f, 2.2f), new Vector2(4.7f, -2.2f) })
+                {
+                    float hh = outH(p.x, p.y); put("cyl", M(T(p.x, hh, p.y), Sc(.055f, 2.4f, .055f)), "#8b5e3c");
+                    for (int i = 0; i < 4; i++) put("low", M(T(p.x, hh + 2.1f - i * .4f, p.y), Sc(.085f, .11f, .085f)), new[] { "#ffd23f", "#ff7a6b", "#7ad7ff", "#9be58a" }[i]);
+                }
+            if (PlOn("fence")) for (int i = 0; i < 7; i++) { float a0 = 1.95f + i * .13f, R = 5.15f, x0 = Mathf.Cos(a0) * R, z0 = Mathf.Sin(a0) * R; put("cyl", A(x0, z0, Sc(.05f, .7f, .05f)), "#a96f42"); put("low", A(x0, z0, T(0, .72f, 0), Sc(.07f, .04f, .07f)), "#f4f7ff"); }
+            if (PlOn("snowlan")) foreach (var p in new[] { new Vector2(-1.6f, 3.2f), new Vector2(-.1f, 3.3f), new Vector2(-2.4f, -1.4f), new Vector2(2.0f, -.6f) }) { var m = A(p.x, p.y); put("sph", M(m, Sc(.24f, .2f, .24f)), "#f4f7ff"); put("box", M(m, T(0, .08f, .2f), Sc(.1f, .08f, .06f)), "#ffd98a"); }
+            if (PlOn("wreath")) { var m = A(B.SHOP.x, B.SHOP.y, T(0, 1.6f, -.78f)); for (int i = 0; i < 10; i++) { float a = i * .628f; put("sph", M(m, T(Mathf.Cos(a) * .2f, Mathf.Sin(a) * .2f, 0), Sc(.07f)), i % 2 == 1 ? "#3f8f6c" : "#4ba07a"); } }
+            if (PlOn("flags")) { for (int i = 1; i < 10; i++) { float u = i / 10f; put("cone", M(T(Mix(B.SHOP.x - 1.55f, B.SHOP.x + 1.55f, u), 2.05f - Mathf.Sin(u * Mathf.PI) * .25f - .13f, B.SHOP.y + 1.05f), RZ(Mathf.PI), Sc(.1f, .18f, .015f)), new[] { "#e0483e", "#7fd6c4", "#ffd23f", "#4b8fe0", "#ff8fae" }[i % 5]); } }
+            if (PlOn("arch")) { float z0 = -5, X0 = -.9f; foreach (var s in new[] { -1f, 1f }) put("cyl", A(X0 + 1.35f * s, z0, Sc(.09f, 1.6f, .09f)), "#eef3ff"); for (int i = 0; i < 13; i++) { float a = Mathf.PI * i / 12, x = X0 + Mathf.Cos(a) * 1.35f, y = 1.6f + Mathf.Sin(a) * .9f; put("sph", M(T(x, outH(x, z0) + y, z0), Sc(.13f)), i % 2 == 1 ? "#7fd6c4" : "#eef3ff"); } StarD(M(T(X0, outH(X0, z0) + 2.62f, z0), Sc(.16f))); }
+            if (PlOn("fly")) for (int i = 0; i < 14; i++) { float a = i * .449f, r = 2.6f + Mathf.Sin(i * 1.3f) * 1.2f, y = 2.2f + i % 3 * .4f; put("tiny", M(T(Mathf.Cos(a) * r - .4f, y, Mathf.Sin(a) * r + .4f), Sc(.09f, .09f, .02f)), "#dff3ff"); }
+            if (PlOn("pots")) foreach (var px in new[] { -1.2f, -.4f }) { var m = A(px - 3.3f, 1.4f); put("cyl", M(m, Sc(.14f, .26f, .14f)), "#d0784a"); for (int i = 0; i < 4; i++) { float a = i * 1.57f; put("sph", M(m, T(Mathf.Cos(a) * .07f, .36f, Mathf.Sin(a) * .07f), Sc(.08f)), "#3f8f6c"); put("sph", M(m, T(Mathf.Cos(a + .6f) * .08f, .43f, Mathf.Sin(a + .6f) * .08f), Sc(.045f)), px > -1 ? "#ff8fae" : "#e0483e"); } }
+            villageRoot = bk.Make("마을 꾸미기", worldRoot).transform;
+            bk = keep; seed = sv;
+        }
+        void Orn(Matrix4x4 m, string k, Color c)
+        {
+            void cp() => put("cyl", M(m, T(0, .16f, 0), Sc(.04f, .05f, .04f)), "#d9a62a");
+            switch (k)
+            {
+                case "ball": put("sph", M(m, Sc(.15f)), c); put("sph", M(m, T(-.05f, .06f, .1f), Sc(.035f)), "#ffffff"); cp(); break;
+                case "stripe": put("sph", M(m, Sc(.15f)), c); put("sph", M(m, Sc(.156f, .035f, .156f)), "#ffffff"); cp(); break;
+                case "glitter": put("sph", M(m, Sc(.16f)), c); put("tiny", M(m, T(.08f, .05f, .11f), Sc(.03f)), "#ffffff"); cp(); break;
+                case "crystal": put("sph", M(m, Sc(.2f)), c); put("cone", M(m, T(0, -.13f, 0), RZ(Mathf.PI), Sc(.06f, .14f, .06f)), c); break;
+                case "cone": put("sph", M(m, Sc(.1f, .15f, .1f)), c); for (int j = 0; j < 3; j++) put("sph", M(m, T(0, -.06f + j * .06f, .04f), Sc(.1f - j * .02f, .025f, .08f)), "#c08a54"); break;
+                case "cane": put("cyl", M(m, T(0, -.17f, .04f), Sc(.03f, .22f, .03f)), "#ffffff"); put("cyl", M(m, T(.05f, .1f, .04f), RZ(-1.1f), Sc(.03f, .11f, .03f)), c); break;
+                case "flake": for (int j = 0; j < 3; j++) put("box", M(m, T(0, 0, .06f), RZ(j * 1.047f), Sc(.025f, .3f, .02f)), c); break;
+                case "bell": put("cone", M(m, T(0, -.14f, 0), Sc(.12f, .2f, .12f)), c); put("sph", M(m, T(0, -.14f, 0), Sc(.045f)), "#b9861e"); break;
+                case "bow": foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.08f * s, 0, .05f), RZ(s * .4f), Sc(.09f, .06f, .03f)), c); put("sph", M(m, T(0, 0, .06f), Sc(.045f)), "#c23a32"); break;
+                case "star": StarD(M(m, T(0, 0, .06f), Sc(.2f))); break;
+                case "acorn": put("sph", M(m, T(0, -.02f, 0), Sc(.09f, .11f, .09f)), c); put("sph", M(m, T(0, .06f, 0), Sc(.1f, .05f, .1f)), "#7a4d27"); break;
+                case "heart": foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.05f * s, .03f, .03f), Sc(.075f)), c); put("cone", M(m, T(0, .02f, .03f), RZ(Mathf.PI), Sc(.11f, .12f, .06f)), c); break;
+                case "cookie": put("sph", M(m, T(0, -.04f, .04f), Sc(.1f, .11f, .03f)), c); put("sph", M(m, T(0, .11f, .04f), Sc(.065f, .065f, .03f)), c); break;
+                case "sock": put("box", M(m, T(0, 0, .03f), Sc(.09f, .18f, .06f)), c); put("box", M(m, T(.05f, -.1f, .03f), Sc(.13f, .07f, .06f)), c); put("box", M(m, T(0, .1f, .03f), Sc(.11f, .05f, .07f)), "#ffffff"); break;
+                case "angel": put("cone", M(m, T(0, -.14f, .03f), Sc(.08f, .18f, .08f)), c); put("sph", M(m, T(0, .1f, .03f), Sc(.05f)), "#ffdcc0"); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.08f * s, .02f, 0), RZ(s * .6f), Sc(.07f, .035f, .02f)), "#e8f2ff"); break;
+                default: put("sph", M(m, Sc(.14f)), c); break;
+            }
+        }
+        void Cottage(float x, float z, float a, string wall, string roof, string trim, float k = 1)
+        {
+            Matrix4x4 A(params Matrix4x4[] m) { var r = M(T(x, outH(x, z), z), RY(a), Sc(k)); foreach (var mm in m) r = r * mm; return r; }
+            const float W = 1.5f, D = 1.25f, H = 1.05f;
+            put("box", A(T(0, .06f, 0), Sc(W + .25f, .12f, D + .25f)), "#8d97ad"); put("box", A(T(0, H / 2 + .1f, 0), Sc(W, H, D)), wall);
+            foreach (var s in new[] { -1f, 1f }) { put("box", A(T(.4f * s, H * .97f, 0), RZ(-s * .62f), Sc(1.02f, .1f, D + .32f)), roof); put("box", A(T(.21f * s, H * 1.11f + .06f, 0), RZ(-s * .62f), Sc(.5f, .07f, D + .36f)), "#f4f7ff"); }
+            foreach (var s in new[] { -1f, 1f }) foreach (var f in new[] { -1f, 1f }) put("box", A(T((W / 2 - .03f) * s, H / 2 + .1f, (D / 2 - .03f) * f), Sc(.09f, H + .02f, .09f)), trim);
+            put("box", A(T(0, H + .25f, D / 2 - .02f), Sc(.9f, .42f, .04f)), wall); put("box", A(T(0, H + .25f, -D / 2 + .02f), Sc(.9f, .42f, .04f)), wall);
+            put("box", A(T(.42f, H + .62f, -.25f), Sc(.2f, .5f, .2f)), "#9a6b52"); put("low", A(T(.42f, H + .9f, -.25f), Sc(.15f, .06f, .15f)), "#f4f7ff");
+            put("box", A(T(-.2f, .45f, D / 2 + .01f), Sc(.36f, .62f, .04f)), trim); put("box", A(T(.42f, .62f, D / 2 + .01f), Sc(.34f, .3f, .03f)), "#ffe9b0");
+        }
+    }
+}
