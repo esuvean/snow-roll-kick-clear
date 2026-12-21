@@ -8,7 +8,7 @@ namespace SnowKick
 {
     public static class B
     {
-        public const float walk = 3f, run = 5f, ballMin = .5f, ballMax = 3.3f;
+        public const float campfireK = 1f; public const float walk = 3f, run = 5f, ballMin = .5f, ballMax = 3.3f;
         public const float cell = .25f;
         public const int N = 256;                 // 눈 칸 개수 (가로, 세로)
         public const float W = N * cell;          // 눈밭 크기 64m

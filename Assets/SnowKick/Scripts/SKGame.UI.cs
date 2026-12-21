@@ -18,7 +18,7 @@ namespace SnowKick
         readonly Dictionary<string, GameObject> panels = new Dictionary<string, GameObject>();
         RectTransform shopList, dexList, mapsList, gachaBox, u60Box;
         Text shopCoin, dexHead, dexInfo, clearH, clearP, clearS, menuInfo, sndBtnT, wipeBtnT, u60T;
-        Button clearNext, shopTab0, shopTab1, dexTab0, dexTab1; GameObject titleGo;
+        Button clearNext, shopTab0, shopTab1, dexTab0, dexTab1, dexTab2; GameObject titleGo;
         float hudT, miniT, hopT, kickPress;
         public float UIScale => canvas ? canvas.scaleFactor : 1;
         static readonly Color CLR = new Color(0, 0, 0, 0);
@@ -64,7 +64,8 @@ namespace SnowKick
         }
         Text Stroke(Text t, Color c, float d = 3)
         {
-            foreach (var v in new[] { new Vector2(d, d), new Vector2(-d, d), new Vector2(d, -d), new Vector2(-d, -d) }) { var o = t.gameObject.AddComponent<Outline>(); o.effectColor = c; o.effectDistance = v; }
+            // Outline 하나가 이미 4방향으로 그린다. 여러 개를 겹치면 정점 수가 곱으로 늘어 65000개를 넘으므로 하나만 쓴다
+            var o = t.gameObject.AddComponent<Outline>(); o.effectColor = c; o.effectDistance = new Vector2(d, d);
             return t;
         }
         Button Btn(Transform parent, string s, Action on, bool go = false, int size = 24, float h = 60, float w = -1)
@@ -122,7 +123,7 @@ namespace SnowKick
         {
             var root = RT("창 " + key, canvas.transform); Fill(root);
             if (modal) Img(root, new Color(.16f, .2f, .36f, .42f), null, true);
-            var c = Card("카드", root); Place(c, new Vector2(.5f, .5f), Vector2.zero, new Vector2(w, h));
+            var c = Card("카드", root); Place(c, new Vector2(.5f, .5f), Vector2.zero, new Vector2(w, h)); SnowCap(c);
             var head = Txt(c, title, 34, INK, TextAnchor.MiddleLeft, "제목", true); var hr = head.rectTransform;
             hr.anchorMin = new Vector2(0, 1); hr.anchorMax = new Vector2(1, 1); hr.pivot = new Vector2(0, 1); hr.offsetMin = new Vector2(30, -86); hr.offsetMax = new Vector2(-100, -20);
             var x = IconBtn(c, "x", () => Show(null), 60, Pal.orange); Place((RectTransform)x.transform, new Vector2(1, 1), new Vector2(-20, -20), new Vector2(60, 60), new Vector2(1, 1));
@@ -284,9 +285,9 @@ namespace SnowKick
             Window("dex", "마을 꾸미기", out var body, true, 660, 1020);
             var v = VList(body, 10); Fill(v);
             var tabs = HList(v, 8); LE(tabs, 56); tabs.GetComponent<HorizontalLayoutGroup>().childAlignment = TextAnchor.MiddleLeft;
-            dexTab0 = Btn(tabs, "트리 장식", () => { dexTab = "o"; DexUI(); }, false, 20, 52, 170); dexTab1 = Btn(tabs, "마을", () => { dexTab = "v"; DexUI(); }, false, 20, 52, 130);
+            dexTab0 = Btn(tabs, "트리 장식", () => { dexTab = "o"; DexUI(); }, false, 20, 52, 170); dexTab1 = Btn(tabs, "마을", () => { dexTab = "v"; DexUI(); }, false, 20, 52, 110); dexTab2 = Btn(tabs, "이벤트", () => { dexTab = "e"; DexUI(); }, false, 20, 52, 120);
             var spacer = RT("빈칸", tabs); LE(spacer, 10, -1, 1);
-            Btn(tabs, "겹친 것 팔기", SellDups, false, 18, 52, 170);
+            Btn(tabs, "겹친 것 팔기", SellDups, false, 17, 52, 150);
             dexInfo = Txt(v, "", 18, SUB, TextAnchor.UpperLeft); LE(dexInfo, 74);
             var sc = Scroll(v, out dexList); LE(sc, 700); sc.GetComponent<LayoutElement>().flexibleHeight = 1;
             dexHead = panels["dex"].transform.GetChild(0).Find("제목").GetComponent<Text>();
@@ -294,7 +295,8 @@ namespace SnowKick
         public void DexUI()
         {
             if (!panels["dex"].activeSelf) return;
-            ClearKids(dexList); Tab(dexTab0, dexTab == "o"); Tab(dexTab1, dexTab == "v");
+            ClearKids(dexList); Tab(dexTab0, dexTab == "o"); Tab(dexTab1, dexTab == "v"); Tab(dexTab2, dexTab == "e");
+            if (dexTab == "e") { EventDexUI(); return; }
             dexHead.text = $"마을 꾸미기  <color=#66779a>{DexN}/50</color>";
             int dn = 0, dc = 0; for (int i = 0; i < 50; i++) if (S.dex[i] > 1) { dn += S.dex[i] - 1; dc += (S.dex[i] - 1) * B.RSELL[Dex.All[i].r]; }
             dexInfo.text = $"지금 마을: <color=#2e3c55><b>{VillageLevel}</b></color>\n눈덩이를 차거나 뽑기에서 나온 장식은 바로 {(dexTab == "o" ? "광장 트리에 달려요" : "마을에 놓여요")}." + (dn > 0 ? $"  겹친 장식 {dn}개 · 팔면 +{dc:N0}" : "");
@@ -312,6 +314,18 @@ namespace SnowKick
                     var rn = Txt(it, Pal.RN[d.r], 14, Pal.RC[d.r], TextAnchor.MiddleCenter, "등급", true); Place(rn.rectTransform, new Vector2(.5f, 1), new Vector2(0, -126), new Vector2(176, 20), new Vector2(.5f, 1));
                     if (q > 0) { var b = Btn(it, hid ? "꺼내기" : "숨기기", () => { S.hid[ix] = !S.hid[ix]; Snd("item"); RefreshVillage(); DexUI(); Save(); }, !hid, 15, 32, 100); Place((RectTransform)b.transform, new Vector2(.5f, 0), new Vector2(0, 10), new Vector2(100, 32), new Vector2(.5f, 0)); }
                 }
+        }
+        static readonly int[] EVMAP = { 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5 };
+        static readonly string[] EVHINT = { "머리 없는 눈사람에게 머리를 만들어 줘요", "눈이 잔뜩 쌓인 나무가 있대요", "그루터기 다섯 개가 나란히…", "언덕 꼭대기에서 큰 걸 굴려 볼까요", "왼쪽 아래 언덕의 눈을 모두 치워요", "산길 어딘가 얼어붙은 종", "밤에 켜지는 등불을 따라가요", "길이가 다른 고드름 다섯 개", "밤하늘을 잘 봐요", "오로라가 뜬 밤, 아주 큰 눈덩이로", "모든 이벤트를 찾고 정상에 올라요" };
+        void EventDexUI()
+        {
+            dexInfo.text = $"찾은 이벤트 <color=#2e3c55><b>{EvCount()}/{EVS.Length}</b></color>\n맵 곳곳에 숨은 이벤트를 찾으면 코인을 받아요.";
+            for (int i = 0; i < EVS.Length; i++)
+            {
+                bool f = EvHas(EVS[i]);
+                var row = Row(dexList, f ? EVN[i] : "???", $"맵 {EVMAP[i]} · " + (f ? "찾았어요!" : EVHINT[i]), f ? "star" : "snow", f ? (Color?)null : new Color(.7f, .74f, .8f, 1));
+                if (f) row.GetComponent<Image>().color = Pal.H("#fff6d6");
+            }
         }
         void SellDups()
         {
@@ -364,28 +378,6 @@ namespace SnowKick
         }
 
         // ───────── 월드맵 ─────────
-        void BuildWM() { Window("wm", "월드맵", out var body, true, 640, 1080); var sc = Scroll(body, out mapsList); Fill(sc); }
-        void WMUI()
-        {
-            ClearKids(mapsList);
-            string[] J = { "첫 번째 여정 · 평지에서 오로라 설산까지", "두 번째 여정 · 별빛 산 정상으로", "마지막 여정 · 포근한 겨울마을로" };
-            for (int i = 0; i < Maps.MP.Count; i++)
-            {
-                if (i == 0 || i == 5 || i == 11) { var h = Txt(mapsList, J[i == 0 ? 0 : i == 5 ? 1 : 2], 18, SUB, TextAnchor.MiddleLeft, "여정", true); LE(h, 36); }
-                var m = Maps.MP[i]; bool on = i <= S.unl && m.ready; var o = S.store[i];
-                string pc = i == MI ? Mathf.FloorToInt(CleanPct * 100) + "%" : o.cleared ? "클리어" : o.has ? o.pc + "%" : "새 맵";
-                string sub = !m.ready ? "다음 업데이트에서 열려요" : on ? m.d : $"맵 {i}을 60% 치우면 열려요";
-                var row = Row(mapsList, $"{i + 1:00}  {m.n}", sub, on ? (o.cleared ? "star" : "map") : "snow", on ? (Color?)null : new Color(.7f, .74f, .8f, 1));
-                if (i == MI) row.GetComponent<Image>().color = Pal.H("#dcefff");
-                if (!on) Btn(row, "잠김", null, false, 18, 52, 130).interactable = false;
-                else if (i == MI)
-                {
-                    if (left <= 0 && balls.Count == 0) { int c = AgainCost(i); Btn(row, $"다시 {c:N0}", () => { if (S.coin >= c) { S.coin -= c; ResetMap(); } else Warn($"다시 하려면 {c:N0}코인이 필요해요"); }, false, 17, 52, 130); }
-                    else Btn(row, "여기 " + pc, () => Show(null), false, 18, 52, 130);
-                }
-                else { int k = i; Btn(row, pc + " · 가기", () => GoMap(k), true, 17, 52, 130); }
-            }
-        }
         int AgainCost(int i) { int s = 0; foreach (var v in Maps.MP[i].mile) s += v; return Mathf.Max(50, Mathf.RoundToInt(s * 4 * .1f / 10) * 10); }
 
         // ───────── 클리어, 60%, 뽑기 결과 ─────────

@@ -27,13 +27,14 @@ namespace SnowKick
         {
             if (mapRoot) Destroy(mapRoot.gameObject);
             mapRoot = new GameObject("Map").transform; mapRoot.SetParent(worldRoot, false);
-            lamps.Clear(); flames.Clear(); OB.Clear(); objCache.Clear();
+            lamps.Clear(); lampGlow.Clear(); flames.Clear(); OB.Clear(); objCache.Clear();
             BuildGround();
             BuildScenery();
             BuildCamp();
             BuildObjects();
             if (!heroRoot) BuildHero();
             if (!eggRoot) BuildSnowman();
+            BuildEvents();
         }
 
         // ───────── 땅과 눈 ─────────
@@ -41,9 +42,9 @@ namespace SnowKick
         {
             var L = new List<float>();
             for (float x = -80; x < -32; x += 2) L.Add(x);
-            for (float x = -32; x < 32; x += .5f) L.Add(x);
+            for (float x = -32; x < 32; x += .25f) L.Add(x);
             for (float x = 32; x <= 80; x += 2) L.Add(x);
-            int n = L.Count; float wz = MD.wz;
+            int n = L.Count; float wz = MD.wz; gN = n; gL = L.ToArray();
             gVerts = new Vector3[n * n]; gBase = new float[n * n]; gCell = new int[n * n];
             var uv = new Vector2[n * n]; var tri = new int[(n - 1) * (n - 1) * 6]; int k = 0;
             for (int j = 0; j < n; j++) for (int i = 0; i < n; i++)
@@ -63,16 +64,17 @@ namespace SnowKick
             }
             groundMesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             groundMesh.vertices = gVerts; groundMesh.uv = uv; groundMesh.triangles = tri; groundMesh.RecalculateNormals(); groundMesh.RecalculateBounds();
+            { var tg = new Vector4[gVerts.Length]; for (int o = 0; o < tg.Length; o++) tg[o] = new Vector4(1, 0, 0, 1); groundMesh.tangents = tg; } // 눈 결(노멀맵)이 바르게 보이려면 접선이 필요
             groundMesh.MarkDynamic();
             var go = new GameObject("땅과 눈"); go.transform.SetParent(mapRoot, false);
             go.AddComponent<MeshFilter>().sharedMesh = groundMesh;
             var mr = go.AddComponent<MeshRenderer>();
             maskTex = new Texture2D(TR, TR, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4 };
             maskPx = new Color32[TR * TR];
-            var mat = new Material(Mats.Base); mat.color = Color.white; if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
+            var mat = SnowGroundMat(); mat.color = Color.white; if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
             if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", maskTex);
             mat.mainTexture = maskTex;
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", .18f);
+            
             mr.sharedMaterial = mat;
             // 텍셀마다 색 미리 만들기 (512 x 512, 한 칸에 2 x 2 텍셀)
             grassC = new Color32[TR * TR]; snowC = new Color32[TR * TR]; outC = new Color32[TR * TR]; iceC = new Color32[TR * TR]; tNoise = new float[TR * TR];
@@ -81,22 +83,38 @@ namespace SnowKick
             {
                 float x = ((t % TR) + .5f) / TR * B.W - B.W / 2, z = ((t / TR) + .5f) / TR * B.W - B.W / 2 + wz;
                 float kn = vn(x * 3.1f, z * 3.1f) * .6f + vn(x * 9, z * 9) * .4f, gn = vn(x * 1.7f, z * 1.7f), g2 = vn(x * 14, z * 14);
-                tNoise[t] = vn(x * 2.3f + 11, z * 2.3f) * .65f + vn(x * 7.1f, z * 7.1f + 5) * .35f;
+                tNoise[t] = vn(x * 1.6f + 11, z * 1.6f) * .75f + vn(x * 3.4f, z * 3.4f + 5) * .25f;
                 var gr = Color.Lerp(MD.gr1, MD.gr2, gn * .7f + g2 * .3f);
                 float cd = Hyp(x - .3f, z + .6f) + (kn - .5f) * 1.4f;
                 gr = Color.Lerp(Color.Lerp(new Color(.36f, .24f, .14f), new Color(.46f, .33f, .2f), g2), gr, Sm(3.1f, 4.5f, cd));
-                grassC[t] = G2c(gr);
-                var sc = Color.Lerp(new Color(.82f, .87f, 1), new Color(.94f, .96f, 1), kn); sc = new Color(sc.r * sn.r, sc.g * sn.g, sc.b * sn.b);
-                snowC[t] = G2c(sc);
-                outC[t] = G2c(new Color(sc.r * .66f, sc.g * .74f, sc.b * .9f) * (.92f + .08f * vn(x * .8f, z * .8f)));
-                iceC[t] = G2c(Color.Lerp(new Color(.48f, .74f, .96f), new Color(.70f, .89f, 1), kn) * .95f);
+                float sp = (float)((t * 2654435761u) % 1000) / 1000f; // 잔디 점무늬
+                gr = new Color(gr.r * 1.22f + .05f, gr.g * 1.38f + .08f, gr.b * 1.05f + .03f) * (.95f + .08f * g2); // 또렷한 아기자기 풀색
+                { var c = G2c(gr); c.a = 20; grassC[t] = c; }
+                var sc = Color.Lerp(new Color(.95f, .97f, 1), new Color(.99f, .995f, 1), kn); // 진짜 눈처럼 거의 고른 흰색, 명암은 빛이 만든다 sc = new Color(sc.r * sn.r, sc.g * sn.g, sc.b * sn.b);
+                { var c = G2c(sc); c.a = 70; snowC[t] = c; }
+                { var c = G2c(new Color(sc.r * .9f, sc.g * .93f, sc.b * .98f)); c.a = 60; outC[t] = c; }
+                {
+                    // 얼음 오브젝트처럼: 맑은 파스텔 하늘색 + 넓고 부드러운 광택 띠 + 작은 반짝임 (금은 그리지 않음)
+                    float ib = vn(x * .45f + 2, z * .45f);
+                    var ic = Color.Lerp(new Color(.55f, .86f, .98f), new Color(.74f, .94f, 1), ib);
+                    float band = Mathf.Sin((x + z) * 1.1f + ib * 3) * .5f + .5f; band = band * band * band * band;
+                    ic = Color.Lerp(ic, new Color(.93f, .99f, 1), band * .55f);
+                    float gl = vn(x * 9, z * 9); if (gl > .86f) ic = Color.Lerp(ic, Color.white, (gl - .86f) * 5);
+                    var icc = G2c(ic); icc.a = 190; iceC[t] = icc; // 알파 = 반들반들한 정도
+                }
             }
+            // 눈 표면의 완만한 굴곡 (바람에 쌓인 눈 더미 느낌)
+            gDrift = new float[gVerts.Length];
+            for (int o = 0; o < gVerts.Length; o++) { float x = gVerts[o].x, z = gVerts[o].z; float pl = vn(x * .8f + 1.3f, z * .8f); pl = pl * pl * (3 - 2 * pl); // 몽글몽글한 눈 베개
+                gDrift[o] = (vn(x * .3f + 3, z * .3f) - .5f) * .22f + (pl - .5f) * .2f + (vn(x * 1.9f, z * 1.9f + 7) - .5f) * .06f; }
             gF = new Vector2[gVerts.Length];
             for (int o = 0; o < gVerts.Length; o++) gF[o] = new Vector2((gVerts[o].x + B.W / 2) / B.cell - .5f, (gVerts[o].z - wz + B.W / 2) / B.cell - .5f);
             maskDirty = true; meshT = 0;
             UpdateSnowMesh(1);
         }
-        const int TR = 512;
+        const int TS = 4, TR = 256 * TS; // 텍스처: 한 칸에 4 x 4 픽셀 (1024 x 1024)
+        public const float SNOWH = .42f; // 쌓인 눈 두께 (m)
+        float[] gDrift;
         float[] tNoise; readonly float[] soft = new float[N * N]; Vector2[] gF;
         int dI0 = N, dJ0 = N, dI1 = -1, dJ1 = -1;
         public void MarkCell(int q) { int i = q % N, j = q / N; if (i < dI0) dI0 = i; if (i > dI1) dI1 = i; if (j < dJ0) dJ0 = j; if (j > dJ1) dJ1 = j; }
@@ -117,37 +135,84 @@ namespace SnowKick
             if (!full && !part) return;
             meshT = 1 / 15f;
             int i0 = 0, j0 = 0, i1 = N - 1, j1 = N - 1;
-            if (!full) { i0 = Mathf.Max(0, dI0 - 3); j0 = Mathf.Max(0, dJ0 - 3); i1 = Mathf.Min(N - 1, dI1 + 3); j1 = Mathf.Min(N - 1, dJ1 + 3); }
+            if (!full) { i0 = Mathf.Max(0, dI0 - 4); j0 = Mathf.Max(0, dJ0 - 4); i1 = Mathf.Min(N - 1, dI1 + 4); j1 = Mathf.Min(N - 1, dJ1 + 4); }
             maskDirty = hardDirty = false; dI0 = dJ0 = N; dI1 = dJ1 = -1;
             for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
                 {
-                    float s = 0, w = 0;
-                    for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++)
-                        { float k = a == 0 && b == 0 ? 4 : a == 0 || b == 0 ? 2 : 1; int ii = i + a, jj = j + b; s += k * (ii < 0 || jj < 0 || ii >= N || jj >= N ? 1 : D(jj * N + ii)); w += k; }
-                    soft[j * N + i] = s / w;
+                    // 5 x 5 가우시안으로 흐려서 네모 계단 모양 대신 둥근 눈 가장자리
+                    float s = 0;
+                    for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++)
+                        { int ii = i + a, jj = j + b; s += BW[a + 2] * BW[b + 2] * (ii < 0 || jj < 0 || ii >= N || jj >= N ? 1 : D(jj * N + ii)); }
+                    soft[j * N + i] = s / 256f;
+                    if (full)
+                    {
+                        float so = 0, sh = 0;
+                        for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++)
+                            { int ii = Mathf.Clamp(i + a, 0, N - 1), jj = Mathf.Clamp(j + b, 0, N - 1), q2 = jj * N + ii; float w = BW[a + 2] * BW[b + 2]; so += w * outA[q2]; sh += w * (hard[q2] > 0 ? 1 : 0); }
+                        softOut[j * N + i] = so / 256f; softHard[j * N + i] = sh / 256f;
+                    }
                 }
-            int t0x = Mathf.Max(0, i0 * 2 - 1), t1x = Mathf.Min(TR - 1, i1 * 2 + 2), t0y = Mathf.Max(0, j0 * 2 - 1), t1y = Mathf.Min(TR - 1, j1 * 2 + 2);
+            int t0x = Mathf.Max(0, i0 * TS - TS), t1x = Mathf.Min(TR - 1, i1 * TS + 2 * TS), t0y = Mathf.Max(0, j0 * TS - TS), t1y = Mathf.Min(TR - 1, j1 * TS + 2 * TS);
             for (int ty = t0y; ty <= t1y; ty++) for (int tx = t0x; tx <= t1x; tx++)
                 {
-                    int t = ty * TR + tx, q = (ty >> 1) * N + (tx >> 1);
-                    if (outA[q] == 1) { maskPx[t] = outC[t]; continue; }
-                    float f = SoftAt((tx + .5f) / 2 - .5f, (ty + .5f) / 2 - .5f), fn = f + (tNoise[t] - .5f) * .16f;
-                    float k = Sm(.44f, .54f, fn);
+                    int t = ty * TR + tx, q = (ty / TS) * N + (tx / TS);
+                    float fxp = (tx + .5f) / TS - .5f, fzp = (ty + .5f) / TS - .5f;
+                    float fo = Bil(softOut, fxp, fzp, 1), fhd = Bil(softHard, fxp, fzp, 0);
+                    float ko = Sm(.42f, .58f, fo + (tNoise[t] - .5f) * .08f);
+                    if (ko >= 1) { maskPx[t] = outC[t]; continue; }
+                    float f = SoftAt(fxp, fzp), fn = f + (tNoise[t] - .5f) * .07f;
+                    float k = Sm(.47f, .53f, fn);
                     var g = grassC[t];
-                    var sc = hard[q] > 0 ? iceC[t] : snowC[t];
-                    maskPx[t] = Color32.Lerp(g, sc, k);
+                    // 눈 바로 옆 잔디는 살짝 어둡게 (눈 더미가 만든 그늘 → 두께감)
+                    float sh = Sm(.2f, .46f, fn) * (1 - k) * .22f;
+                    if (sh > 0) g = new Color32((byte)(g.r * (1 - sh)), (byte)(g.g * (1 - sh)), (byte)(g.b * (1 - sh * .6f)), g.a);
+                    float fh2 = fhd + (tNoise[t] - .5f) * .06f;
+                    var sc = Color32.Lerp(snowC[t], iceC[t], Sm(.47f, .53f, fh2));
+                    // 얼음 테두리: 바깥은 하얀 서리 턱, 안쪽은 진한 하늘색 선 → 눈과 얼음이 또렷하게 나뉨
+                    if (fh2 > .3f && fh2 < .72f)
+                    {
+                        float wr = 1 - Mathf.Abs(fh2 - .42f) / .1f, br = 1 - Mathf.Abs(fh2 - .58f) / .07f;
+                        if (wr > 0) sc = Color32.Lerp(sc, new Color32(255, 255, 255, 90), wr * .8f);
+                        if (br > 0) sc = Color32.Lerp(sc, new Color32(96, 176, 236, 200), br * .75f);
+                    }
+                    float lip = Sm(.53f, .6f, fn) * (1 - Sm(.6f, .75f, fn)); // 가장자리 바로 안쪽: 두툼한 눈 턱이 빛을 받아 밝음
+                    if (lip > 0) sc = Color32.Lerp(sc, new Color32(255, 255, 255, sc.a), lip * .5f);
+                    maskPx[t] = Color32.Lerp(Color32.Lerp(g, sc, k), outC[t], ko);
                 }
             maskTex.SetPixels32(maskPx); maskTex.Apply(false);
             float fi0 = i0 - 1, fi1 = i1 + 1, fj0 = j0 - 1, fj1 = j1 + 1;
+            int vi0 = gN, vi1 = -1, vj0 = gN, vj1 = -1;
             for (int o = 0; o < gVerts.Length; o++)
             {
                 var c = gF[o];
                 if (!full && (c.x < fi0 || c.x > fi1 || c.y < fj0 || c.y > fj1)) continue;
-                float f = gCell[o] < 0 ? 1 : SoftAt(c.x, c.y); f = Sm(.3f, .7f, f);
-                gVerts[o].y = gBase[o] + f * .14f;
+                int vi = o % gN, vj = o / gN; if (vi < vi0) vi0 = vi; if (vi > vi1) vi1 = vi; if (vj < vj0) vj0 = vj; if (vj > vj1) vj1 = vj;
+                float f = gCell[o] < 0 ? 1 : SoftAt(c.x, c.y); f = Sm(.22f, .78f, f);
+                f = 1 - (1 - f) * (1 - f); // 가장자리가 둥글게 부풀도록
+                float ice = gCell[o] < 0 ? 0 : Sm(.3f, .7f, Bil(softHard, c.x, c.y, 0));
+                gVerts[o].y = gBase[o] + f * (SNOWH + gDrift[o]) * (1 - ice * .7f); // 얼음은 납작, 둘레 눈은 소복
             }
-            groundMesh.vertices = gVerts; groundMesh.RecalculateNormals(); groundMesh.RecalculateBounds();
+            // 바뀐 곳만 노멀(빛 받는 방향)을 다시 계산 — 전체를 다시 계산하는 것보다 훨씬 빠르다
+            if (gNorm == null || gNorm.Length != gVerts.Length) { gNorm = new Vector3[gVerts.Length]; vi0 = 0; vj0 = 0; vi1 = gN - 1; vj1 = gN - 1; }
+            for (int vj = Mathf.Max(0, vj0 - 1); vj <= Mathf.Min(gN - 1, vj1 + 1); vj++)
+                for (int vi = Mathf.Max(0, vi0 - 1); vi <= Mathf.Min(gN - 1, vi1 + 1); vi++)
+                {
+                    int a = Mathf.Max(0, vi - 1), b = Mathf.Min(gN - 1, vi + 1), c = Mathf.Max(0, vj - 1), d = Mathf.Min(gN - 1, vj + 1);
+                    float dx = (gVerts[vj * gN + b].y - gVerts[vj * gN + a].y) / Mathf.Max(1e-3f, gL[b] - gL[a]);
+                    float dz = (gVerts[d * gN + vi].y - gVerts[c * gN + vi].y) / Mathf.Max(1e-3f, gL[d] - gL[c]);
+                    gNorm[vj * gN + vi] = new Vector3(-dx, 1, -dz).normalized;
+                }
+            groundMesh.vertices = gVerts; groundMesh.normals = gNorm; groundMesh.RecalculateBounds();
         }
+        int gN; float[] gL; Vector3[] gNorm;
+        readonly float[] softOut = new float[N * N], softHard = new float[N * N];
+        static float Bil(float[] a, float fx, float fz, float edge)
+        {
+            int i = Mathf.FloorToInt(fx), j = Mathf.FloorToInt(fz); float u = fx - i, v = fz - j;
+            float Q(int x, int z) => x < 0 || z < 0 || x >= N || z >= N ? edge : a[z * N + x];
+            return Mix(Mix(Q(i, j), Q(i + 1, j), u), Mix(Q(i, j + 1), Q(i + 1, j + 1), u), v);
+        }
+        static readonly float[] BW = { 1, 4, 6, 4, 1 };
         float D(int q) => q < 0 || q >= N * N ? 1 : outA[q] == 1 ? 1 : disp[q] / 255f;
 
         // ───────── 풍경 ─────────
@@ -199,24 +264,53 @@ namespace SnowKick
             for (int q = 0; q < 5; q++) { float a = q * 1.26f + R1() * .4f, r = (q == 4 ? 0 : .36f) * k, y = q == 4 ? .34f : .2f; put("mid", M(T(x + Mathf.Cos(a) * r, h + y * k, z + Mathf.Sin(a) * r), Sc(.44f * k, .38f * k, .44f * k)), gt[q % 4]); put("mid", M(T(x + Mathf.Cos(a) * r, h + (y + .17f) * k, z + Mathf.Sin(a) * r), Sc(.36f * k, .24f * k, .36f * k)), SN); }
             for (int q = 0; q < 9; q++) { float a = q * .7f + R1() * .3f, r = (.48f + R1() * .18f) * k, y = (.16f + R1() * .22f) * k; put("low", M(T(x + Mathf.Cos(a) * r, h + y, z + Mathf.Sin(a) * r), Sc(.075f * k)), "#e8413c"); }
         }
+        /// 가로등이 마을 꾸미기·상점·트리·모닥불과 겹치면 근처 빈자리로 옮긴다 (아직 안 산 꾸미기 자리도 비워 둔다)
+        bool PostFree(float x, float z)
+        {
+            bool near(Vector2 p, float r) => Hyp(x - p.x, z - p.y) < r + .7f;
+            foreach (var kv in VPOS) if (near(kv.Value, VR.TryGetValue(kv.Key, out var r) ? r : .9f)) return false;
+            if (near(B.SHOP, 2.4f) || near(B.DECO, 1.7f) || near(Vector2.zero, 1.6f) || near(new Vector2(-.9f, -5), 1.8f) || near(new Vector2(-4.3f, 1.4f), .8f)) return false;
+            foreach (var q in new[] { new Vector2(-1.6f, 3.2f), new Vector2(-.1f, 3.3f), new Vector2(-2.4f, -1.4f), new Vector2(2.0f, -.6f) }) if (near(q, .4f)) return false;
+            return true;
+        }
         void Post(float x, float z)
         {
+            if (!PostFree(x, z))
+            {
+                // 같은 높이(테두리에서 같은 거리)의 빈자리를 둘레에서 찾는다
+                float s0 = sd(x, z); bool ok = false;
+                for (int ring = 1; ring <= 8 && !ok; ring++)
+                    for (int k = 0; k < 16 && !ok; k++)
+                    {
+                        float a = k * Mathf.PI / 8, nx = x + Mathf.Cos(a) * ring * .5f, nz = z + Mathf.Sin(a) * ring * .5f;
+                        if (Mathf.Abs(sd(nx, nz) - s0) < .45f && PostFree(nx, nz)) { x = nx; z = nz; ok = true; }
+                    }
+                if (!ok) return; // 빈자리가 없으면 이 가로등은 빼기
+            }
             float h = outH(x, z);
-            put("cyl", M(T(x, h, z), Sc(.06f, 1.75f, .06f)), "#5f5566"); put("cyl", M(T(x, h + 1.7f, z), Sc(.16f, .34f, .16f)), "#ffe9b8");
+            put("cyl", M(T(x, h, z), Sc(.06f, 1.75f, .06f)), "#5f5566");
+            // 등불 유리: 밤이 되면 따뜻하게 빛나는 통
+            if (glowMat != null)
+            {
+                var gl = Part.Add(mapRoot, "cyl", Color.white, new Vector3(x, h + 1.7f, z), new Vector3(.17f, .34f, .17f));
+                gl.GetComponent<MeshRenderer>().sharedMaterial = glowMat; gl.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                lampGlow.Add(gl);
+            }
+            else put("cyl", M(T(x, h + 1.7f, z), Sc(.16f, .34f, .16f)), "#ffe9b8");
             put("cone", M(T(x, h + 2.02f, z), Sc(.26f, .2f, .26f)), "#5f5566"); put("mid", M(T(x, h + 2.14f, z), Sc(.2f, .09f, .2f)), SN);
-            AddLamp(x, h + 1.87f, z, 4);
+            AddLamp(x, h + 1.87f, z, 4.5f);
         }
         void AddLamp(float x, float y, float z, float range)
         {
-            if (lamps.Count >= 10) return;
+            if (lamps.Count >= 24) return;
             var g = new GameObject("등불 빛"); g.transform.SetParent(mapRoot, false); g.transform.localPosition = new Vector3(x, y, z);
             var l = g.AddComponent<Light>(); l.type = LightType.Point; l.color = new Color(1, .7f, .35f); l.range = range; l.intensity = 0; l.shadows = LightShadows.None;
             lamps.Add(l);
         }
-        void SetLampsNight(float nt) { foreach (var l in lamps) if (l) l.intensity = nt * 2.2f; }
+        void SetLampsNight(float nt) { foreach (var l in lamps) if (l) l.intensity = nt * 3f; }
         void Cabin(float x, float z, float a, string c1, string c2, float k = 1)
         {
-            if (PlaceModel("cabin", x, outH(x, z) - .1f, z, 3.8f * k, false, a)) return;
+            if (PlaceModel("cabin", x, outH(x, z) - .1f, z, 3.8f * k, false, a)) { AddLamp(x, outH(x, z) + 1.2f, z, 5.5f); return; }
             float h = outH(x, z) - .15f;
             Matrix4x4 q(float X, float Y, float Z, params Matrix4x4[] m) { var r = M(T(x, h, z), RY(a), Sc(k), T(X, Y, Z)); foreach (var mm in m) r = r * mm; return r; }
             put("box", q(0, .95f, 0, Sc(3.4f, 2.2f, 2.8f)), c1);
@@ -349,9 +443,10 @@ namespace SnowKick
         {
             bk.Clear();
             float fx0 = B.FIRE.x, fz0 = B.FIRE.y;
-            if (!PlaceModel("campfire", fx0, 0, fz0, 1.5f, false))
+            bool fb = PlaceModel("firebase", fx0, 0, fz0, 1.45f, false); // 불꽃 없는 받침 (불은 코드로)
+            if (!fb && !PlaceModel("campfire", fx0, 0, fz0, 1.5f, false))
             for (int i = 0; i < 11; i++) { float a = i / 11f * 2 * Mathf.PI; put("low", M(T(fx0 + Mathf.Cos(a) * .62f, .08f, fz0 + Mathf.Sin(a) * .62f), RY(a), Sc(.17f, .14f, .15f)), i % 2 == 1 ? "#8b8f9c" : "#a3a4ad"); }
-            if (LoadModel("campfire") == null) for (int i = 0; i < 5; i++) { float a = i / 5f * 2 * Mathf.PI; put("cyl", M(T(fx0 + Mathf.Cos(a) * .4f, .06f, fz0 + Mathf.Sin(a) * .4f), RY(-a), RZ(.95f), Sc(.07f, .62f, .07f)), "#74492c"); }
+            if (!fb && LoadModel("campfire") == null) for (int i = 0; i < 5; i++) { float a = i / 5f * 2 * Mathf.PI; put("cyl", M(T(fx0 + Mathf.Cos(a) * .4f, .06f, fz0 + Mathf.Sin(a) * .4f), RY(-a), RZ(.95f), Sc(.07f, .62f, .07f)), "#74492c"); }
             foreach (var p in new[] { new Vector3(-2.7f, .5f, .1f), new Vector3(-.9f, -2.1f, 1.45f) })
             {
                 put("cyl", M(T(p.x, .2f, p.y - .6f), RY(p.z), RX(Mathf.PI / 2), Sc(.2f, 1.3f, .2f)), "#8b5e3c");
@@ -387,19 +482,26 @@ namespace SnowKick
             bk.Make("모닥불 광장과 상점", mapRoot);
             AddLamp(sx, 1.6f, sz + 1.4f, 3);
             // 불꽃 (움직임)
-            var fr = Part.Pivot(mapRoot, "불꽃", new Vector3(fx0, .16f, fz0));
+            var fr = Part.Pivot(mapRoot, "불꽃", new Vector3(fx0, .24f, fz0));
             for (int i = 0; i < 5; i++) flames.Add(Part.Add(fr, "cone", i == 0 ? "#ffc13b" : "#ff7a1f", Vector3.zero, Vector3.one));
+            GlowFlames();
+            BuildShopLights();
         }
 
         void DrawFire(float t)
         {
+            // 0 = 큰 겉불, 1 = 중간 불, 2 = 노란 속불, 3·4 = 옆에서 날름거리는 작은 불
             for (int i = 0; i < flames.Count; i++)
             {
                 var f = flames[i]; if (!f) continue;
-                float a = i * 1.257f + t * .6f, q = i > 0 ? .16f : 0, s = (i > 0 ? .17f : .26f) * (.85f + .2f * Mathf.Sin(t * 11 + i * 2));
-                f.localPosition = new Vector3(Mathf.Cos(a) * q, 0, Mathf.Sin(a) * q);
-                f.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(t * 7 + i) * 7);
-                f.localScale = new Vector3(s, (i > 0 ? .6f : .95f) * (.85f + .2f * Mathf.Sin(t * 13 + i * 3)), s);
+                float ph = t * (i < 3 ? 7.5f : 9.5f) + i * 1.7f;
+                float squash = 1 + Mathf.Sin(ph) * .09f + Mathf.Sin(ph * 2.3f) * .04f; // 통통 튀듯 늘었다 줄었다
+                float k = (i == 0 ? .62f : i == 1 ? .48f : i == 2 ? .3f : .24f) * (B.campfireK);
+                float h = (i == 0 ? 1.05f : i == 1 ? .85f : i == 2 ? .58f : .5f) * B.campfireK;
+                float side = i < 3 ? 0 : (i == 3 ? -1 : 1);
+                f.localPosition = new Vector3(side * .2f * B.campfireK + Mathf.Sin(ph * .7f) * .015f, i == 2 ? .02f : 0, (i < 3 ? -.06f + i * .08f : .04f)); // 속불일수록 카메라 쪽 앞으로 → 겹이 보임
+                f.localRotation = Quaternion.Euler(Mathf.Sin(ph * .8f) * 4, 0, Mathf.Sin(ph * .6f + i) * (i < 3 ? 5 : 14) - side * 16);
+                f.localScale = new Vector3(k / squash, h * squash, k / squash);
             }
             if (Rnd < .4f) Puff(B.FIRE.x + (Rnd - .5f) * .3f, .5f, B.FIRE.y + (Rnd - .5f) * .3f, 1, PFire, .2f, 1.8f, .03f, .8f);
         }
@@ -602,6 +704,17 @@ namespace SnowKick
             }
         }
 
+        struct VModT { public string k; public Vector2 p; public float s, a; public bool h; }
+        readonly List<VModT> vMods = new List<VModT>();
+        /// 마을 장식을 트리포 모델로 놓는다 (모델이 없으면 false → 코드 모양으로 그림)
+        bool VMod(string k, Vector2 p, float size, bool byH, float yaw)
+        {
+            if (LoadModel(k) == null) return false;
+            vMods.Add(new VModT { k = k, p = p, s = size, h = byH, a = yaw });
+            if (size > .8f) villageBlock.Add(new Vector3(p.x, p.y, size * .42f)); // 걸어서 뚫고 지나가지 않게
+            return true;
+        }
+
         public void RefreshVillage()
         {
             if (worldRoot == null) return;
@@ -631,19 +744,19 @@ namespace SnowKick
             Matrix4x4 A(float x, float z, params Matrix4x4[] m) { var r = T(x, outH(x, z), z); foreach (var mm in m) r = r * mm; return r; }
             float toFire(Vector2 p) => Mathf.Atan2(B.FIRE.x - p.x, B.FIRE.y - p.y);
             void block(string id) { if (VPOS.TryGetValue(id, out var p)) villageBlock.Add(new Vector3(p.x, p.y, VR.TryGetValue(id, out var r) ? r : .5f)); }
-            if (PlOn("h1")) { var p = VPOS["h1"]; Cottage(p.x, p.y, toFire(p), "#e9d6c0", "#c76b5a", "#8a5a44"); block("h1"); }
-            if (PlOn("h2")) { var p = VPOS["h2"]; Cottage(p.x, p.y, toFire(p), "#dfe8f5", "#5f87c4", "#4a5f86"); block("h2"); }
-            if (PlOn("h3")) { var p = VPOS["h3"]; Cottage(p.x, p.y, toFire(p), "#f2ead8", "#58b7a0", "#3f6f66"); block("h3"); }
-            if (PlOn("bench")) { var p = VPOS["bench"]; var m = A(p.x, p.y, RY(toFire(p))); put("box", M(m, T(0, .42f, 0), Sc(1.4f, .08f, .42f)), "#a96f42"); put("box", M(m, T(0, .78f, -.2f), Sc(1.4f, .34f, .07f)), "#a96f42"); foreach (var s in new[] { -1f, 1f }) foreach (var f in new[] { -1f, 1f }) put("cyl", M(m, T(.6f * s, .2f, .15f * f), Sc(.05f, .42f, .05f)), "#7d4c2b"); put("low", M(m, T(-.2f, .48f, 0), Sc(.5f, .05f, .17f)), "#f4f7ff"); block("bench"); }
-            if (PlOn("wood")) { var p = VPOS["wood"]; var w2 = A(p.x, p.y, RY(.9f)); for (int i = 0; i < 6; i++) { int r = i < 3 ? 0 : i < 5 ? 1 : 2; float o = (i < 3 ? i - 1 : i < 5 ? i - 3.5f : 0) * .2f; put("cyl", M(w2, T(o, .1f + r * .17f, 0), RX(Mathf.PI / 2), Sc(.09f, .5f, .09f)), i % 2 == 1 ? "#8b5e3c" : "#a06c45"); } put("low", M(w2, T(0, .5f, 0), Sc(.3f, .05f, .28f)), "#f4f7ff"); block("wood"); }
-            if (PlOn("man")) { var p = VPOS["man"]; var m = A(p.x, p.y, RY(-.3f)); put("sph", M(m, T(0, .36f, 0), Sc(.4f)), "#f4f7ff"); put("sph", M(m, T(0, .86f, 0), Sc(.28f)), "#f4f7ff"); put("sph", M(m, T(0, 1.22f, 0), Sc(.2f)), "#f4f7ff"); put("cyl", M(m, T(0, 1.03f, 0), Sc(.24f, .06f, .24f)), "#7fd6c4"); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s, 1.27f, .17f), Sc(.025f)), "#2c2630"); put("cone", M(m, T(0, 1.2f, .2f), RX(Mathf.PI / 2), Sc(.04f, .18f, .04f)), "#f08a2c"); put("cyl", M(m, T(0, 1.38f, 0), Sc(.16f, .03f, .16f)), "#34415f"); put("cyl", M(m, T(0, 1.5f, 0), Sc(.1f, .15f, .1f)), "#34415f"); block("man"); }
+            if (PlOn("h1") && !VMod("v_h1", VPOS["h1"], 2.6f, false, toFire(VPOS["h1"]))) { var p = VPOS["h1"]; Cottage(p.x, p.y, toFire(p), "#e9d6c0", "#c76b5a", "#8a5a44"); block("h1"); }
+            if (PlOn("h2") && !VMod("v_h2", VPOS["h2"], 2.6f, false, toFire(VPOS["h2"]))) { var p = VPOS["h2"]; Cottage(p.x, p.y, toFire(p), "#dfe8f5", "#5f87c4", "#4a5f86"); block("h2"); }
+            if (PlOn("h3") && !VMod("v_h3", VPOS["h3"], 2.6f, false, toFire(VPOS["h3"]))) { var p = VPOS["h3"]; Cottage(p.x, p.y, toFire(p), "#f2ead8", "#58b7a0", "#3f6f66"); block("h3"); }
+            if (PlOn("bench") && !VMod("bench", VPOS["bench"], 1.5f, false, toFire(VPOS["bench"]))) { var p = VPOS["bench"]; var m = A(p.x, p.y, RY(toFire(p))); put("box", M(m, T(0, .42f, 0), Sc(1.4f, .08f, .42f)), "#a96f42"); put("box", M(m, T(0, .78f, -.2f), Sc(1.4f, .34f, .07f)), "#a96f42"); foreach (var s in new[] { -1f, 1f }) foreach (var f in new[] { -1f, 1f }) put("cyl", M(m, T(.6f * s, .2f, .15f * f), Sc(.05f, .42f, .05f)), "#7d4c2b"); put("low", M(m, T(-.2f, .48f, 0), Sc(.5f, .05f, .17f)), "#f4f7ff"); block("bench"); }
+            if (PlOn("wood") && !VMod("v_wood", VPOS["wood"], 1.1f, false, .9f)) { var p = VPOS["wood"]; var w2 = A(p.x, p.y, RY(.9f)); for (int i = 0; i < 6; i++) { int r = i < 3 ? 0 : i < 5 ? 1 : 2; float o = (i < 3 ? i - 1 : i < 5 ? i - 3.5f : 0) * .2f; put("cyl", M(w2, T(o, .1f + r * .17f, 0), RX(Mathf.PI / 2), Sc(.09f, .5f, .09f)), i % 2 == 1 ? "#8b5e3c" : "#a06c45"); } put("low", M(w2, T(0, .5f, 0), Sc(.3f, .05f, .28f)), "#f4f7ff"); block("wood"); }
+            if (PlOn("man") && !VMod("mini", VPOS["man"], 1.0f, true, -.3f)) { var p = VPOS["man"]; var m = A(p.x, p.y, RY(-.3f)); put("sph", M(m, T(0, .36f, 0), Sc(.4f)), "#f4f7ff"); put("sph", M(m, T(0, .86f, 0), Sc(.28f)), "#f4f7ff"); put("sph", M(m, T(0, 1.22f, 0), Sc(.2f)), "#f4f7ff"); put("cyl", M(m, T(0, 1.03f, 0), Sc(.24f, .06f, .24f)), "#7fd6c4"); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s, 1.27f, .17f), Sc(.025f)), "#2c2630"); put("cone", M(m, T(0, 1.2f, .2f), RX(Mathf.PI / 2), Sc(.04f, .18f, .04f)), "#f08a2c"); put("cyl", M(m, T(0, 1.38f, 0), Sc(.16f, .03f, .16f)), "#34415f"); put("cyl", M(m, T(0, 1.5f, 0), Sc(.1f, .15f, .1f)), "#34415f"); block("man"); }
             if (PlOn("gift")) { var p = VPOS["gift"]; var G = new[] { new Vector3(.95f, .55f, .34f), new Vector3(-.9f, .75f, .3f), new Vector3(.25f, 1.15f, .26f), new Vector3(1.1f, -.35f, .28f), new Vector3(-.4f, 1.05f, .2f) }; string[][] C = { new[] { "#e0483e", "#ffd23f" }, new[] { "#6ad1ff", "#eef3ff" }, new[] { "#8be37a", "#e0483e" }, new[] { "#b48af0", "#ffd23f" }, new[] { "#ffd23f", "#e0483e" } }; for (int i = 0; i < 5; i++) { float kk = G[i].z; var m = A(p.x + G[i].x, p.y + G[i].y, RY(i * .7f), T(0, kk / 2, 0)); put("box", M(m, Sc(kk)), C[i][0]); put("box", M(m, Sc(kk * 1.02f, kk * 1.02f, kk * .2f)), C[i][1]); put("box", M(m, Sc(kk * .2f, kk * 1.02f, kk * 1.02f)), C[i][1]); } }
-            if (PlOn("mail")) { var p = VPOS["mail"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, T(0, .4f, 0), Sc(.06f, .8f, .06f)), "#5a4a44"); put("box", M(m, T(0, 1, 0), Sc(.36f, .36f, .5f)), "#e0483e"); put("cyl", M(m, T(0, 1.18f, -.25f), RX(Mathf.PI / 2), Sc(.18f, .5f, .18f)), "#e0483e"); put("low", M(m, T(0, 1.35f, 0), Sc(.2f, .06f, .27f)), "#f4f7ff"); block("mail"); }
-            if (PlOn("sign")) { var p = VPOS["sign"]; var g = A(p.x, p.y, RY(.1f)); foreach (var s in new[] { -1f, 1f }) put("cyl", M(g, T(.55f * s, 0, 0), Sc(.05f, 1.15f, .05f)), "#7d4c2b"); put("box", M(g, T(0, .95f, 0), Sc(1.35f, .42f, .07f)), "#a96f42"); put("box", M(g, T(0, .95f, .04f), Sc(1.2f, .3f, .02f)), "#c99a63"); put("low", M(g, T(0, 1.2f, 0), Sc(.7f, .06f, .08f)), "#f4f7ff"); block("sign"); }
-            if (PlOn("sled")) { var p = VPOS["sled"]; var m = A(p.x, p.y, RY(-.6f)); foreach (var s in new[] { -1f, 1f }) put("box", M(m, T(.28f * s, .05f, 0), Sc(.05f, .05f, 1.1f)), "#8a5a34"); put("box", M(m, T(0, .27f, -.05f), Sc(.66f, .06f, .9f)), "#e0483e"); put("box", M(m, T(0, .45f, -.5f), Sc(.66f, .3f, .05f)), "#e0483e"); }
-            if (PlOn("birdh")) { var p = VPOS["birdh"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, Sc(.05f, 1.2f, .05f)), "#7d4c2b"); put("box", M(m, T(0, 1.35f, 0), Sc(.34f, .32f, .3f)), "#e9d6c0"); foreach (var s in new[] { -1f, 1f }) { put("box", M(m, T(.11f * s, 1.58f, 0), RZ(-s * .75f), Sc(.3f, .04f, .38f)), "#c76b5a"); put("box", M(m, T(.09f * s, 1.62f, 0), RZ(-s * .75f), Sc(.22f, .03f, .4f)), "#f4f7ff"); } put("sph", M(m, T(0, 1.38f, .16f), Sc(.06f, .06f, .02f)), "#3a2a22"); put("sph", M(m, T(.06f, 1.29f, .26f), Sc(.06f, .05f, .07f)), "#e0483e"); block("birdh"); }
-            if (PlOn("fountain")) { var p = VPOS["fountain"]; var m = A(p.x, p.y); put("cyl", M(m, Sc(.72f, .25f, .72f)), "#b7c3d6"); put("cyl", M(m, T(0, .25f, 0), Sc(.62f, .03f, .62f)), "#cfe9ff"); put("cyl", M(m, T(0, .25f, 0), Sc(.12f, .6f, .12f)), "#c9d3e0"); put("cyl", M(m, T(0, .82f, 0), Sc(.34f, .08f, .34f)), "#b7c3d6"); put("sph", M(m, T(0, 1.08f, 0), Sc(.12f, .16f, .12f)), "#dff3ff"); block("fountain"); }
-            if (PlOn("family")) { var p = VPOS["family"]; float a = toFire(p); void sm(Matrix4x4 m, float k, string sc) { put("sph", M(m, T(0, .36f * k, 0), Sc(.4f * k)), "#f4f7ff"); put("sph", M(m, T(0, .86f * k, 0), Sc(.28f * k)), "#f4f7ff"); put("cyl", M(m, T(0, 1.04f * k, 0), Sc(.24f * k, .06f * k, .24f * k)), sc); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s * k, .92f * k, .25f * k), Sc(.025f * k)), "#2c2630"); put("cone", M(m, T(0, .86f * k, .27f * k), RX(Mathf.PI / 2), Sc(.035f * k, .15f * k, .035f * k)), "#f08a2c"); } sm(A(p.x - .3f, p.y, RY(a)), 1.2f, "#e0483e"); sm(A(p.x + .35f, p.y + .15f, RY(a)), .8f, "#ffd23f"); block("family"); }
+            if (PlOn("mail") && !VMod("v_mail", VPOS["mail"], 1.1f, true, .5f)) { var p = VPOS["mail"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, T(0, .4f, 0), Sc(.06f, .8f, .06f)), "#5a4a44"); put("box", M(m, T(0, 1, 0), Sc(.36f, .36f, .5f)), "#e0483e"); put("cyl", M(m, T(0, 1.18f, -.25f), RX(Mathf.PI / 2), Sc(.18f, .5f, .18f)), "#e0483e"); put("low", M(m, T(0, 1.35f, 0), Sc(.2f, .06f, .27f)), "#f4f7ff"); block("mail"); }
+            if (PlOn("sign") && !VMod("sign", VPOS["sign"], 1.6f, true, .1f)) { var p = VPOS["sign"]; var g = A(p.x, p.y, RY(.1f)); foreach (var s in new[] { -1f, 1f }) put("cyl", M(g, T(.55f * s, 0, 0), Sc(.05f, 1.15f, .05f)), "#7d4c2b"); put("box", M(g, T(0, .95f, 0), Sc(1.35f, .42f, .07f)), "#a96f42"); put("box", M(g, T(0, .95f, .04f), Sc(1.2f, .3f, .02f)), "#c99a63"); put("low", M(g, T(0, 1.2f, 0), Sc(.7f, .06f, .08f)), "#f4f7ff"); block("sign"); }
+            if (PlOn("sled") && !VMod("sled", VPOS["sled"], 1.3f, false, -.6f)) { var p = VPOS["sled"]; var m = A(p.x, p.y, RY(-.6f)); foreach (var s in new[] { -1f, 1f }) put("box", M(m, T(.28f * s, .05f, 0), Sc(.05f, .05f, 1.1f)), "#8a5a34"); put("box", M(m, T(0, .27f, -.05f), Sc(.66f, .06f, .9f)), "#e0483e"); put("box", M(m, T(0, .45f, -.5f), Sc(.66f, .3f, .05f)), "#e0483e"); }
+            if (PlOn("birdh") && !VMod("v_birdh", VPOS["birdh"], 1.5f, true, .5f)) { var p = VPOS["birdh"]; var m = A(p.x, p.y, RY(.5f)); put("cyl", M(m, Sc(.05f, 1.2f, .05f)), "#7d4c2b"); put("box", M(m, T(0, 1.35f, 0), Sc(.34f, .32f, .3f)), "#e9d6c0"); foreach (var s in new[] { -1f, 1f }) { put("box", M(m, T(.11f * s, 1.58f, 0), RZ(-s * .75f), Sc(.3f, .04f, .38f)), "#c76b5a"); put("box", M(m, T(.09f * s, 1.62f, 0), RZ(-s * .75f), Sc(.22f, .03f, .4f)), "#f4f7ff"); } put("sph", M(m, T(0, 1.38f, .16f), Sc(.06f, .06f, .02f)), "#3a2a22"); put("sph", M(m, T(.06f, 1.29f, .26f), Sc(.06f, .05f, .07f)), "#e0483e"); block("birdh"); }
+            if (PlOn("fountain") && !VMod("v_fountain", VPOS["fountain"], 1.7f, false, 0)) { var p = VPOS["fountain"]; var m = A(p.x, p.y); put("cyl", M(m, Sc(.72f, .25f, .72f)), "#b7c3d6"); put("cyl", M(m, T(0, .25f, 0), Sc(.62f, .03f, .62f)), "#cfe9ff"); put("cyl", M(m, T(0, .25f, 0), Sc(.12f, .6f, .12f)), "#c9d3e0"); put("cyl", M(m, T(0, .82f, 0), Sc(.34f, .08f, .34f)), "#b7c3d6"); put("sph", M(m, T(0, 1.08f, 0), Sc(.12f, .16f, .12f)), "#dff3ff"); block("fountain"); }
+            if (PlOn("family") && !VMod("v_family", VPOS["family"], 1.4f, true, toFire(VPOS["family"]))) { var p = VPOS["family"]; float a = toFire(p); void sm(Matrix4x4 m, float k, string sc) { put("sph", M(m, T(0, .36f * k, 0), Sc(.4f * k)), "#f4f7ff"); put("sph", M(m, T(0, .86f * k, 0), Sc(.28f * k)), "#f4f7ff"); put("cyl", M(m, T(0, 1.04f * k, 0), Sc(.24f * k, .06f * k, .24f * k)), sc); foreach (var s in new[] { -1f, 1f }) put("sph", M(m, T(.07f * s * k, .92f * k, .25f * k), Sc(.025f * k)), "#2c2630"); put("cone", M(m, T(0, .86f * k, .27f * k), RX(Mathf.PI / 2), Sc(.035f * k, .15f * k, .035f * k)), "#f08a2c"); } sm(A(p.x - .3f, p.y, RY(a)), 1.2f, "#e0483e"); sm(A(p.x + .35f, p.y + .15f, RY(a)), .8f, "#ffd23f"); block("family"); }
             if (PlOn("lamp") || PlOn("alamp")) for (int i = 0; i < 10; i++)
                 {
                     float a = i / 10f * 6.283f + .2f, x = Mathf.Cos(a) * 4.7f, z = Mathf.Sin(a) * 4.7f;
@@ -656,13 +769,22 @@ namespace SnowKick
                     for (int i = 0; i < 4; i++) put("low", M(T(p.x, hh + 2.1f - i * .4f, p.y), Sc(.085f, .11f, .085f)), new[] { "#ffd23f", "#ff7a6b", "#7ad7ff", "#9be58a" }[i]);
                 }
             if (PlOn("fence")) for (int i = 0; i < 7; i++) { float a0 = 1.95f + i * .13f, R = 5.15f, x0 = Mathf.Cos(a0) * R, z0 = Mathf.Sin(a0) * R; put("cyl", A(x0, z0, Sc(.05f, .7f, .05f)), "#a96f42"); put("low", A(x0, z0, T(0, .72f, 0), Sc(.07f, .04f, .07f)), "#f4f7ff"); }
-            if (PlOn("snowlan")) foreach (var p in new[] { new Vector2(-1.6f, 3.2f), new Vector2(-.1f, 3.3f), new Vector2(-2.4f, -1.4f), new Vector2(2.0f, -.6f) }) { var m = A(p.x, p.y); put("sph", M(m, Sc(.24f, .2f, .24f)), "#f4f7ff"); put("box", M(m, T(0, .08f, .2f), Sc(.1f, .08f, .06f)), "#ffd98a"); }
+            if (PlOn("snowlan")) foreach (var p in new[] { new Vector2(-1.6f, 3.2f), new Vector2(-.1f, 3.3f), new Vector2(-2.4f, -1.4f), new Vector2(2.0f, -.6f) }) { if (VMod("v_snowlan", p, .55f, true, toFire(p))) continue; var m = A(p.x, p.y); put("sph", M(m, Sc(.24f, .2f, .24f)), "#f4f7ff"); put("box", M(m, T(0, .08f, .2f), Sc(.1f, .08f, .06f)), "#ffd98a"); }
             if (PlOn("wreath")) { var m = A(B.SHOP.x, B.SHOP.y, T(0, 1.6f, -.78f)); for (int i = 0; i < 10; i++) { float a = i * .628f; put("sph", M(m, T(Mathf.Cos(a) * .2f, Mathf.Sin(a) * .2f, 0), Sc(.07f)), i % 2 == 1 ? "#3f8f6c" : "#4ba07a"); } }
             if (PlOn("flags")) { for (int i = 1; i < 10; i++) { float u = i / 10f; put("cone", M(T(Mix(B.SHOP.x - 1.55f, B.SHOP.x + 1.55f, u), 2.05f - Mathf.Sin(u * Mathf.PI) * .25f - .13f, B.SHOP.y + 1.05f), RZ(Mathf.PI), Sc(.1f, .18f, .015f)), new[] { "#e0483e", "#7fd6c4", "#ffd23f", "#4b8fe0", "#ff8fae" }[i % 5]); } }
-            if (PlOn("arch")) { float z0 = -5, X0 = -.9f; foreach (var s in new[] { -1f, 1f }) put("cyl", A(X0 + 1.35f * s, z0, Sc(.09f, 1.6f, .09f)), "#eef3ff"); for (int i = 0; i < 13; i++) { float a = Mathf.PI * i / 12, x = X0 + Mathf.Cos(a) * 1.35f, y = 1.6f + Mathf.Sin(a) * .9f; put("sph", M(T(x, outH(x, z0) + y, z0), Sc(.13f)), i % 2 == 1 ? "#7fd6c4" : "#eef3ff"); } StarD(M(T(X0, outH(X0, z0) + 2.62f, z0), Sc(.16f))); }
+            if (PlOn("arch") && !VMod("v_arch", new Vector2(-.9f, -5), 3.2f, false, 0)) { float z0 = -5, X0 = -.9f; foreach (var s in new[] { -1f, 1f }) put("cyl", A(X0 + 1.35f * s, z0, Sc(.09f, 1.6f, .09f)), "#eef3ff"); for (int i = 0; i < 13; i++) { float a = Mathf.PI * i / 12, x = X0 + Mathf.Cos(a) * 1.35f, y = 1.6f + Mathf.Sin(a) * .9f; put("sph", M(T(x, outH(x, z0) + y, z0), Sc(.13f)), i % 2 == 1 ? "#7fd6c4" : "#eef3ff"); } StarD(M(T(X0, outH(X0, z0) + 2.62f, z0), Sc(.16f))); }
             if (PlOn("fly")) for (int i = 0; i < 14; i++) { float a = i * .449f, r = 2.6f + Mathf.Sin(i * 1.3f) * 1.2f, y = 2.2f + i % 3 * .4f; put("tiny", M(T(Mathf.Cos(a) * r - .4f, y, Mathf.Sin(a) * r + .4f), Sc(.09f, .09f, .02f)), "#dff3ff"); }
-            if (PlOn("pots")) foreach (var px in new[] { -1.2f, -.4f }) { var m = A(px - 3.3f, 1.4f); put("cyl", M(m, Sc(.14f, .26f, .14f)), "#d0784a"); for (int i = 0; i < 4; i++) { float a = i * 1.57f; put("sph", M(m, T(Mathf.Cos(a) * .07f, .36f, Mathf.Sin(a) * .07f), Sc(.08f)), "#3f8f6c"); put("sph", M(m, T(Mathf.Cos(a + .6f) * .08f, .43f, Mathf.Sin(a + .6f) * .08f), Sc(.045f)), px > -1 ? "#ff8fae" : "#e0483e"); } }
+            if (PlOn("pots")) foreach (var px in new[] { -1.2f, -.4f }) { if (px > -1 && VMod("v_pots", new Vector2(-4.1f, 1.4f), .9f, false, 0)) continue; if (px < -1 && LoadModel("v_pots") != null) continue; var m = A(px - 3.3f, 1.4f); put("cyl", M(m, Sc(.14f, .26f, .14f)), "#d0784a"); for (int i = 0; i < 4; i++) { float a = i * 1.57f; put("sph", M(m, T(Mathf.Cos(a) * .07f, .36f, Mathf.Sin(a) * .07f), Sc(.08f)), "#3f8f6c"); put("sph", M(m, T(Mathf.Cos(a + .6f) * .08f, .43f, Mathf.Sin(a + .6f) * .08f), Sc(.045f)), px > -1 ? "#ff8fae" : "#e0483e"); } }
             villageRoot = bk.Make("마을 꾸미기", worldRoot).transform;
+            // 트리포 모델로 바꾼 장식들
+            foreach (var v in vMods)
+            {
+                var pf = LoadModel(v.k); if (pf == null) continue;
+                var t = FitModel(pf, villageRoot, v.s, v.h);
+                t.localPosition = new Vector3(v.p.x, outH(v.p.x, v.p.y), v.p.y); t.localRotation = Quaternion.Euler(0, v.a * Mathf.Rad2Deg, 0);
+            }
+            vMods.Clear();
+            if (mapRoot) BuildShopLights();
             bk = keep; seed = sv;
         }
         void Orn(Matrix4x4 m, string k, Color c)

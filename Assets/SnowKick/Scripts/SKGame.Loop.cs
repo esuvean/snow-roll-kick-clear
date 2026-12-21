@@ -28,6 +28,8 @@ namespace SnowKick
             worldRoot.localScale = new Vector3(1, 1, -1);
             SetupScene();
             SetupFx();
+            SetupLook();
+            SetupFx2();
             SetupAudio();
             SetupUI();
             if (!Load()) { S = new SaveState(); S.Fix(); Enter(0); }
@@ -229,7 +231,7 @@ namespace SnowKick
             if (P.kick > 0)
             {
                 float b4 = P.kick; P.kick -= dt; m = 0;
-                if (b4 > .28f && P.kick <= .28f) { var b = P.hit ? ball : null; if (b != null && balls.Contains(b)) Burst(b); EggKick(b); }
+                if (b4 > .28f && P.kick <= .28f) { var b = P.hit ? ball : null; float kd = b != null ? rad(b.g) * 2 : 0, kbx = b != null ? b.x : P.x, kbz = b != null ? b.z : P.z; if (b != null && balls.Contains(b)) Burst(b); EggKick(b); EventKick(kd, kbx, kbz); }
             }
             float ox = P.x, oz = P.z, speed = 0; P.run = false;
             if (P.rolling && ball != null)
@@ -333,7 +335,7 @@ namespace SnowKick
 
             float mv = Hyp(P.x - ox, P.z - oz); P.moved += mv; P.ph += Mathf.Min(mv, B.run * dt) * (P.run ? 4.6f : 5.6f);
             int q0 = Mathf.Clamp(ciz(P.z), 0, N - 1) * N + Mathf.Clamp(ci(P.x), 0, N - 1); bool on = disp[q0] > 128;
-            P.y = Mix(P.y, (on ? .1f : 0) + outH(P.x, P.z), Mathf.Min(1, dt * 10));
+            P.y = Mix(P.y, (on ? SNOWH * .72f : 0) + outH(P.x, P.z), Mathf.Min(1, dt * 10));
             if (P.run && m > 0 && on) { P.runT += dt; if (P.runT >= B.fallEvery) { P.runT = 0; if (P.safe <= 0 && Rnd < B.fallP) Tumble(); } }
             P.step += mv; if (P.step > .42f) { P.step = 0; P.side *= -1; Snd(on ? "step" : "step2"); }
             comboT -= dt; finT -= dt;
@@ -352,7 +354,7 @@ namespace SnowKick
             if (dsh < 1.25f) { if (!shopSnooze && panel == null) Show("shop"); }
             else if (dsh > 1.6f) { shopSnooze = false; if (panel == "shop") Show(null); }
 
-            WindStep(dt); EggStep(dt);
+            WindStep(dt); EggStep(dt); EventStep(dt);
             // 남은 자투리 1%는 바람이 쓸어 간다
             string sw = MI + "-" + S.round;
             if (left > 0 && left <= TOTAL * .01f && S.swept != sw)
@@ -450,7 +452,7 @@ namespace SnowKick
                 for (int i = 0; i < 3; i++)
                 {
                     float v = Mix(Mix(palDay[k][i], palNight[k][i], nt), palDusk[k][i], du * .75f);
-                    if (k == 0) v *= 1 - wx * .62f; else if (k == 3) v = Mix(v, (palDay[3][2] * (1 - nt) + palNight[3][2] * nt) * .8f, wx * .5f); else v *= 1 + wx * .22f * (1 - nt);
+                    if (k == 0) v *= 1 - wx * .38f; else if (k == 3) v = Mix(v, (palDay[3][2] * (1 - nt) + palNight[3][2] * nt) * .8f, wx * .5f); else v *= 1 + wx * .22f * (1 - nt);
                     E[k][i] = v;
                 }
             }
@@ -490,11 +492,12 @@ namespace SnowKick
             camU.transform.position = J2U(ey); camU.transform.LookAt(J2U(ta));
             RenderSettings.fogStartDistance = cine != null ? 150 : title ? 30 : cam.dist + 12;
             RenderSettings.fogEndDistance = cine != null ? 280 : title ? 74 : cam.dist + 46;
+            LookStep(dt, nt, du);
 
             // 눈덩이와 캐릭터
             foreach (var b in balls) UpdateBallTransform(b);
-            DrawHero(tt); DrawSnowman(tt); DrawFire(tt);
-            foreach (var o in OB) if (o.s == 0 && o.tr) { float sn = snow[Mathf.Clamp(ciz(o.z), 0, N - 1) * N + Mathf.Clamp(ci(o.x), 0, N - 1)] == 1 ? .13f : 0, hp = o.hop > 0 ? Mathf.Sin(o.hop * Mathf.PI) * 1.5f : 0; o.tr.localPosition = new Vector3(o.x, outH(o.x, o.z) + sn + hp, o.z); }
+            DrawHero(tt); DrawSnowman(tt); DrawFire(tt); FxStep(dt);
+            foreach (var o in OB) if (o.s == 0 && o.tr) { float sn = snow[Mathf.Clamp(ciz(o.z), 0, N - 1) * N + Mathf.Clamp(ci(o.x), 0, N - 1)] == 1 ? SNOWH * .8f : 0, hp = o.hop > 0 ? Mathf.Sin(o.hop * Mathf.PI) * 1.5f : 0; o.tr.localPosition = new Vector3(o.x, outH(o.x, o.z) + sn + hp, o.z); }
             UpdateSnowMesh(dt);
             SnowfallFx(ta);
         }

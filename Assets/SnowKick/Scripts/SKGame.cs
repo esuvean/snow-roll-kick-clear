@@ -253,7 +253,7 @@ namespace SnowKick
         {
             var b = new Ball { x = x, z = z, g = g };
             b.root = new GameObject("눈덩이").transform; b.root.SetParent(worldRoot, false);
-            b.vis = Part.Add(b.root, "ball", new Color(.95f, .97f, 1f), Vector3.zero, Vector3.one);
+            b.vis = Part.Add(b.root, "ball", new Color(.95f, .97f, 1f), Vector3.zero, Vector3.one); b.vis.GetComponent<MeshRenderer>().sharedMaterial = SnowBallMat(); b.vis.GetComponent<MeshFilter>().sharedMesh = SnowBallMesh();
             UpdateBallTransform(b);
             return b;
         }
@@ -337,7 +337,7 @@ namespace SnowKick
             foreach (var o in balls.ToArray())
             {
                 if (o == b || !balls.Contains(o)) continue;
-                if (b == ball && P.rolling && !b.head && !o.head && Hyp(o.x - b.x, o.z - b.z) < rad(b.g) + rad(o.g) - .05f) { Merge(b, o); continue; }
+                if (b == ball && P.rolling && !b.head && !o.head && Hyp(o.x - b.x, o.z - b.z) < rad(b.g) + rad(o.g) + .04f) { Merge(b, o); continue; } // 닿기만 해도 합체
                 float dx = o.x - b.x, dz = o.z - b.z, d = Mathf.Max(.01f, Hyp(dx, dz)), m = rad(b.g) + rad(o.g) - d;
                 if (m <= 0) continue;
                 float R = rad(o.g);

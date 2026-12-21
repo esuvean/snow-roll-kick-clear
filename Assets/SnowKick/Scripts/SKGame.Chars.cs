@@ -56,6 +56,7 @@ namespace SnowKick
             }
             Part.Add(hHead, "sph", "#b05a4c", new Vector3(0, -.09f, .212f), new Vector3(.024f, .009f, .012f));
             RefreshHeroGear();
+            TryHeroModel();
         }
         void RefreshHeroGear()
         {
@@ -67,6 +68,7 @@ namespace SnowKick
         void DrawHero(float t)
         {
             if (!heroRoot) return;
+            if (HeroModelStep()) return;
             float mv = Mathf.Min(1, P.sp / 2.5f), sw = Mathf.Sin(P.ph) * .75f * mv, idle = Mathf.Sin(t * 2.2f) * .012f;
             float fall = P.fall > 0 ? Sm(0, .18f, B.fallT - P.fall) * Sm(0, .25f, P.fall) : 0;
             float kk = P.kick > 0 ? Mathf.Sin(Mathf.Clamp01((.5f - P.kick) / .42f) * Mathf.PI) : 0;
@@ -136,7 +138,7 @@ namespace SnowKick
 
         void DrawSnowman(float t)
         {
-            if (!eggRoot) return;
+            if (!eggRoot || !eggHatGround || !eggCarrot || S == null) return;
             bool show = !NoMan; eggRoot.gameObject.SetActive(show);
             bool on = show && !EggOff; var at = EggAt();
             eggHatGround.gameObject.SetActive(show && !on && !S.egg.has); eggCarrot.gameObject.SetActive(show && !on && !S.egg.has);

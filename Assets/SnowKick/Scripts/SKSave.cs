@@ -25,6 +25,7 @@ namespace SnowKick
         public int coin, map, unl, tut, day = 1, wx, kicks, stk;
         public float t = 50, time, x = -.8f, z = 1.9f, a;
         public bool mute, cleared, ending;
+        public string evs = ""; // 찾은 이벤트 (|키| 형식)
         public int miles, round = 1, doneRound = -1;
         public int clover, magnet, glove, shoe = 1;
         public int[] dex = new int[50];
