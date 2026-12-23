@@ -1,4 +1,4 @@
-// 맵 2~5 이벤트 (웹 프로토타입의 이스터에그를 유니티로)
+// 맵 2~5 이벤트 (맵 6~10은 SKMaps2.cs) (웹 프로토타입의 이스터에그를 유니티로)
 // 맵 2: 휘어진 나무의 선물, 그루터기 실로폰
 // 맵 3: 언덕 눈덩이 볼링, 꽃으로 그린 웃는 얼굴
 // 맵 4: 얼어붙은 종, 등불 끝의 이글루, 고드름 연주
@@ -11,10 +11,18 @@ namespace SnowKick
 {
     public partial class SKGame
     {
-        public static readonly string[] EVS = { "egg", "bent", "xylo", "bowl", "smile", "bell", "igloo", "icicle", "star", "aurora", "photo" };
-        public static readonly string[] EVN = { "눈사람 친구", "휘어진 나무의 선물", "그루터기 실로폰", "언덕 눈덩이 볼링", "꽃으로 그린 웃는 얼굴", "얼어붙은 종", "등불 끝의 이글루", "고드름 연주", "떨어진 별", "오로라 불꽃놀이", "눈사람들의 단체 사진" };
+        public static readonly string[] EVS = { "egg", "bent", "xylo", "bowl", "smile", "bell", "igloo", "icicle", "star", "aurora", "photo", "cornice", "wind7", "icedrop", "icefall", "gust", "meteor", "wish", "aval", "crack", "fish", "sled", "rogue", "chest", "cub", "mom" };
+        public static readonly string[] EVN = { "눈사람 친구", "휘어진 나무의 선물", "그루터기 실로폰", "언덕 눈덩이 볼링", "꽃으로 그린 웃는 얼굴", "얼어붙은 종", "등불 끝의 이글루", "고드름 연주", "떨어진 별", "오로라 불꽃놀이", "눈사람들의 단체 사진", "눈처마 무너짐", "골짜기 바람", "떨어지는 고드름", "폭포 얼음 깨짐", "돌풍", "별똥별", "소원 종", "산사태", "얼음 금", "얼음낚시", "썰매 타기", "굴러 내려오는 눈덩이", "곰 굴 보물상자", "아기 곰 공놀이", "엄마 곰" };
 
-        bool EvHas(string k) => k == "egg" ? S.egg.has : (S.evs ?? "").Contains("|" + k + "|");
+        readonly HashSet<string> evSet = new HashSet<string>(); string evSrc;
+        bool EvHas(string k)
+        {
+            if (k == "egg") return S.egg.has;
+            if (!ReferenceEquals(evSrc, S.evs)) { evSrc = S.evs; evSet.Clear(); foreach (var q in (S.evs ?? "").Split('|')) if (q.Length > 0) evSet.Add(q); }
+            return evSet.Contains(k);
+        }
+        const int EV1 = 10; // 맵 1~5 이벤트 수 (단체 사진 빼고). 단체 사진은 이것만 다 찾으면 찍을 수 있다
+        int EvFirst() { int n = 0; for (int i = 0; i < EV1; i++) if (EvHas(EVS[i])) n++; return n; }
         public int EvCount() { int n = 0; foreach (var k in EVS) if (EvHas(k)) n++; return n; }
 
         void EvDone(string k, int coin, string msg, float x, float z)
@@ -23,7 +31,7 @@ namespace SnowKick
             S.evs = (S.evs ?? "") + "|" + k + "|";
             S.coin += coin;
             int i = System.Array.IndexOf(EVS, k);
-            Toast($"이벤트 발견! {EVN[i]} — {msg} 코인 +{coin}", 5, Pal.H("#ffd23f"));
+            Toast($"<color={T_OR}>이벤트 발견! {EVN[i]}</color>\n{msg}\n코인 +{coin}", 5, "o_star");
             Pop($"+{coin}", "coin", x, 2.2f, z); CoinFx(x, 1.2f, z, 30); Puff(x, 1.4f, z, 50, PParty, 3, 4, .06f, 1.2f);
             Snd("fan"); shake = Mathf.Max(shake, .12f); Save();
         }
@@ -32,7 +40,7 @@ namespace SnowKick
         class EvThing { public string k; public Transform t; public Vector3 p; public float r, a, v, s; public int i; public bool on; }
         readonly List<EvThing> evs = new List<EvThing>();
         int xyloNext, bellHits, icicleMask; float evT, starT = -1; Vector3 starP; Transform starT_; bool bowlGo; float bowlT; float aurT;
-        Transform bentTop, bellIce, bellT, aurora; readonly List<Transform> pins = new List<Transform>();
+        Transform bentTop, bellIce, bellT, bellM, aurora; Light starL; readonly List<Vector3> evBlock = new List<Vector3>(); readonly List<Transform> pins = new List<Transform>();
 
         Transform EvP(string name, float x, float z, float y = float.NaN) { var t = Part.Pivot(mapRoot, name, new Vector3(x, float.IsNaN(y) ? outH(x, z) : y, z)); return t; }
         Transform EA(Transform p, string g, string c, Vector3 pos, Vector3 sc, Vector3 eu = default) => Part.Add(p, g, c, pos, sc, eu);
@@ -49,8 +57,8 @@ namespace SnowKick
 
         void BuildEvents()
         {
-            evs.Clear(); pins.Clear(); flagSegs.Clear(); xyloNext = 0; bellHits = 0; icicleMask = 0; starT = -1; starT_ = null; bowlGo = false; aurora = null; bentTop = bellIce = bellT = null;
-            if (MI == 1) BuildMap2(); else if (MI == 2) BuildMap3(); else if (MI == 3) BuildMap4(); else if (MI == 4) BuildMap5();
+            evs.Clear(); pins.Clear(); flagSegs.Clear(); evBlock.Clear(); starL = null; bellM = null; aurT = 0; xyloNext = 0; bellHits = 0; icicleMask = 0; starT = -1; starT_ = null; bowlGo = false; aurora = null; bentTop = bellIce = bellT = null;
+            if (MI == 1) BuildMap2(); else if (MI == 2) BuildMap3(); else if (MI == 3) BuildMap4(); else if (MI == 4) BuildMap5(); else if (MI >= 5) BuildMore();
         }
 
         const string SNW = "#f4f7ff", WOOD = "#8b5e3c", DARK = "#5f4636", ICE = "#bfe6ff";
@@ -157,7 +165,7 @@ namespace SnowKick
             EA(bellT, "sph", "#b9861e", new Vector3(0, -.68f, 0), Vector3.one * .08f);
             bellIce = EA(b, "low", ICE, new Vector3(0, 1.6f, 0), new Vector3(.55f, .62f, .55f));
             if (EvHas("bell")) bellIce.gameObject.SetActive(false);
-            if (Swap(b, "bell", 2.4f, true)) bellIce = null;
+            BuildBellModel(b);
             evs.Add(new EvThing { k = "bell", t = b, p = new Vector3(-19.5f, 0, 10), r = 2.2f });
 
             // 등불 길과 이글루 (등불은 밤에 켜진다)
@@ -171,7 +179,9 @@ namespace SnowKick
                 lampGlow.Add(gl);
                 EA(lp, "cone", "#34415f", new Vector3(0, 1.36f, 0), new Vector3(.2f, .14f, .2f));
                 AddLamp(x, outH(x, z) + 1.25f, z, 3.2f);
-                Swap(lp, "lamp", 1.5f, true);
+                var lm = LowPart(lp, "lamp", ModelMat("lamp"), Vector3.zero, 1.5f);
+                if (lm) { HideCode(lp, gl, lm); gl.localPosition = new Vector3(0, .97f, 0); gl.localScale = new Vector3(.32f, .175f, .32f); } // 유리 안의 불빛은 남겨서 밤에 빛나게
+                else Swap(lp, "lamp", 1.5f, true, gl);
             }
             var ig = EvP("이글루", 13.5f, -20.5f);
             EA(ig, "dome", SNW, Vector3.zero, new Vector3(1.5f, 1.25f, 1.5f));
@@ -180,7 +190,10 @@ namespace SnowKick
             EA(ig, "dome", SNW, new Vector3(0, 0, 1.45f), new Vector3(.55f, .7f, .55f));
             var door = EA(ig, "dome", "#ffcf7a", new Vector3(0, 0, 1.75f), new Vector3(.36f, .5f, .12f)); Glowify(door);
             AddLamp(13.5f, outH(13.5f, -20.5f) + .8f, -18.5f, 4);
-            Swap(ig, "igloo", 3.4f, false);
+            var im = LowPart(ig, "igloo", ModelMat("igloo"), Vector3.zero, 3.4f);
+            if (im) { HideCode(ig, im); Glowify(EA(ig, "box", "#ffcf7a", new Vector3(0, .42f, .1f), new Vector3(.95f, .84f, .05f))); } // 문 안쪽 따뜻한 불빛
+            else Swap(ig, "igloo", 3.4f, false);
+            evBlock.Add(new Vector3(13.5f, -20.5f, 1.75f));
             evs.Add(new EvThing { k = "igloo", p = new Vector3(13.5f, 0, -18.6f), r = 2.4f });
 
             // 고드름 연주: 얼음 바위 처마에 매달린 길이가 다른 고드름 5개
@@ -189,12 +202,45 @@ namespace SnowKick
             EA(ic, "box", "#a3a4ad", new Vector3(0, 1.75f, 0), new Vector3(4.4f, .4f, .9f)); EA(ic, "low", SNW, new Vector3(0, 2.0f, 0), new Vector3(2.4f, .25f, .6f));
             for (int i = 0; i < 5; i++)
             {
-                float x = -1.2f + i * .6f, len = .45f + i * .15f;
-                var ip = Part.Pivot(ic, "고드름 " + (i + 1), new Vector3(x, 1.55f, 0));
-                EA(ip, "cone", ICE, Vector3.zero, new Vector3(.1f, len, .1f), new Vector3(180, 0, 0));
+                bool low = Low("iciclerock") != null && Low("icicle" + i) != null;
+                float x = low ? ICX[i] * 4.6f : -1.2f + i * .6f, len = .45f + i * .15f;
+                var ip = Part.Pivot(ic, "고드름 " + (i + 1), low ? new Vector3(x, 1.72f, .2f) : new Vector3(x, 1.55f, 0));
+                if (low) { var im2 = LowPart(ip, "icicle" + i, IcicleMat(), Vector3.zero, 4.6f); im2.localScale = new Vector3(6.4f, 4.9f, 6.4f); }
+                else EA(ip, "cone", ICE, Vector3.zero, new Vector3(.1f, len, .1f), new Vector3(180, 0, 0));
                 evs.Add(new EvThing { k = "icicle", t = ip, p = new Vector3(-7 + x, 0, -22.2f), r = .75f, i = i });
             }
-            Swap(ic, "iciclerock", 4.6f, false);
+            // 바위만 모델로 바꾸고, 고드름 5개는 따로 둬서 칠 때마다 흔들리게 한다
+            var rk = LowPart(ic, "iciclerock", ModelMat("iciclerock"), Vector3.zero, 4.6f);
+            if (rk) { foreach (Transform q in ic) if (q != rk && !q.name.StartsWith("고드름")) { var r = q.GetComponent<Renderer>(); if (r) r.enabled = false; } }
+            else Swap(ic, "iciclerock", 4.6f, false);
+        }
+        static readonly float[] ICX = { -.181f, -.095f, -.004f, .093f, .186f }; // 고드름 자리 (바위 너비를 1로 봤을 때)
+        Material IcicleMat() { var m = KeepMat("grass", null); var c = Pal.H("#9fdcf7"); m.color = c; m.SetColor("_BaseColor", c); m.SetFloat("_Smoothness", .6f); return m; }
+
+        /// 코드로 만든 조각만 숨긴다 (keep은 남김)
+        void HideCode(Transform pivot, params Transform[] keep)
+        {
+            foreach (var r in pivot.GetComponentsInChildren<Renderer>(true)) if (System.Array.IndexOf(keep, r.transform) < 0) r.enabled = false;
+        }
+
+        // ── 얼어붙은 종 ──
+        // 트리포 종은 얼음까지 한 덩어리라 녹일 수가 없었다. 그래서 틀 / 언 종 / 녹은 금종으로 나눠 두고 단계마다 바꿔 끼운다.
+        // 0 = 꽁꽁 언 종, 1·2 = 반쯤 녹음, 3 = 다 녹은 금종
+        void BuildBellModel(Transform b)
+        {
+            const float K = 2.4f;
+            var fr = LowPart(b, "bellframe", ModelMat("bell"), Vector3.zero, K);
+            if (!fr) { if (Swap(b, "bell", K, true)) bellIce = null; return; }
+            HideCode(b, fr); bellIce = null;
+            bellT.localPosition = new Vector3(-.061f, .74f, .012f) * K; // 종을 매단 고리 자리: 여기를 중심으로 흔들린다
+            bellM = LowPart(bellT, "bellfrozen", ModelMat("bell0", "SnowKickLow/bell0"), Vector3.zero, K);
+            BellStage(EvHas("bell") ? 3 : 0);
+        }
+        void BellStage(int s)
+        {
+            if (!bellM) return;
+            var d = Low(s >= 3 ? "bellbody" : "bellfrozen"); if (d != null) bellM.GetComponent<MeshFilter>().sharedMesh = d.mesh;
+            var m = ModelMat("bell" + s, "SnowKickLow/bell" + s); if (m != null) bellM.GetComponent<MeshRenderer>().sharedMaterial = m;
         }
 
         void BuildMap5()
@@ -205,15 +251,39 @@ namespace SnowKick
             Flag(pk, "#7fd6c4", new Vector3(.06f, 1.42f, 0), 1.3f);
             evs.Add(new EvThing { k = "photo", p = new Vector3(0, 0, -41), r = 3.2f });
             if (EvHas("photo")) PhotoSnowmen();
-            // 오로라: 밤하늘에 일렁이는 빛의 띠
-            aurora = new GameObject("오로라").transform; aurora.SetParent(mapRoot, false); aurora.localPosition = new Vector3(0, 22, -46);
-            string[] ac = { "#7fe0c4", "#b48af0", "#6ad1ff" };
-            for (int i = 0; i < 9; i++)
-            {
-                var a = EA(aurora, "box", ac[i % 3], new Vector3(-24 + i * 6, Mathf.Sin(i * 1.3f) * 2, Mathf.Cos(i * .9f) * 3), new Vector3(6.5f, 7, .1f), new Vector3(0, i * 9 - 36, 0));
-                var r = a.GetComponent<MeshRenderer>(); var m = KeepMat("glow", "_EMISSION"); SetGlow(m, Pal.H(ac[i % 3]), 1.6f); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
+            AuroraAt(new Vector3(0, 22, -46), 1);
+        }
+        /// 오로라: 밤하늘에 일렁이는 빛의 띠
+        void AuroraAt(Vector3 at, float k)
+        {
+            aurora = new GameObject("오로라").transform; aurora.SetParent(mapRoot, false); aurora.localPosition = at; aurora.localScale = Vector3.one * k;
+            // 물결치는 넓은 커튼 한 장. 그림의 어두운 곳은 하늘색과 똑같이 칠해서 네모난 가장자리가 안 보인다
+            const int U = 36, V = 4; var v = new Vector3[(U + 1) * (V + 1)]; var uv = new Vector2[v.Length]; var t = new int[U * V * 6];
+            for (int j = 0; j <= V; j++) for (int i = 0; i <= U; i++) { float a = (float)i / U, b = (float)j / V; int o = j * (U + 1) + i; v[o] = new Vector3((a - .5f) * 74, (b - .35f) * 20, Mathf.Sin(a * 11) * 2.2f + Mathf.Sin(a * 5 + 1) * 3 + (a - .5f) * (a - .5f) * 26); uv[o] = new Vector2(a, b); }
+            for (int j = 0, q = 0; j < V; j++) for (int i = 0; i < U; i++) { int o = j * (U + 1) + i; t[q++] = o; t[q++] = o + 1; t[q++] = o + U + 1; t[q++] = o + 1; t[q++] = o + U + 2; t[q++] = o + U + 1; }
+            var me = new Mesh { name = Baker.TAG + "오로라" }; me.vertices = v; me.uv = uv; me.triangles = t; me.RecalculateNormals(); me.RecalculateBounds();
+            aurTex = new Texture2D(AUW, AUH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear }; aurPx = new Color32[AUW * AUH]; aurTick = 0;
+            var m = KeepMat("glow", "_EMISSION"); SetGlow(m, Color.black, 0); m.SetFloat("_Metallic", 1); m.SetTexture("_EmissionMap", aurTex); m.SetColor("_EmissionColor", Color.white); mapRes.Add(aurTex); mapRes.Add(m);
+            var go = new GameObject("오로라 커튼"); go.transform.SetParent(aurora, false); go.AddComponent<MeshFilter>().sharedMesh = me; var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = m; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             aurora.gameObject.SetActive(false);
+        }
+        const int AUW = 96, AUH = 32; Texture2D aurTex; Color32[] aurPx; float aurTick;
+        /// 오로라 그림을 1초에 8번 새로 그려서 일렁이게 한다
+        void AuroraPaint(float dt)
+        {
+            if (!aurTex || (aurTick -= dt) > 0) return; aurTick = .125f; float t = Time.time; Color sky = camU ? camU.backgroundColor : Color.black, c1 = new Color(.36f, .95f, .72f), c2 = new Color(.45f, .70f, 1), c3 = new Color(.72f, .52f, 1);
+            for (int i = 0; i < AUW; i++)
+            {
+                float u = i / (AUW - 1f), side = Sm(0, .2f, u) * Sm(1, .8f, u), ray = .62f + .38f * vn(u * 26 + t * .15f, t * .35f), ray2 = .6f + .4f * vn(u * 19 - t * .12f + 40, t * .3f);
+                float a = .2f + .07f * Mathf.Sin(u * 8 + t * .25f) + .035f * Mathf.Sin(u * 19 - t * .4f), b = .42f + .07f * Mathf.Sin(u * 6.5f - t * .2f + 2) + .03f * Mathf.Sin(u * 23 + t * .33f);
+                for (int j = 0; j < AUH; j++)
+                {
+                    float v = j / (AUH - 1f), end = side * Sm(1, .72f, v) * Sm(0, .08f, v), da = v - a, db = v - b;
+                    float ma = (da < 0 ? Mathf.Exp(-da * da * 900) : Mathf.Exp(-da * 5.5f)) * ray, mb = (db < 0 ? Mathf.Exp(-db * db * 900) : Mathf.Exp(-db * 6.5f)) * ray2 * .75f;
+                    var c = Color.Lerp(sky, Color.Lerp(c1, c3, Mathf.Clamp01(da * 2.6f)), Mathf.Clamp01(ma) * end * .92f); c = Color.Lerp(c, Color.Lerp(c2, c3, Mathf.Clamp01(db * 3)), Mathf.Clamp01(mb) * end * .8f); aurPx[j * AUW + i] = c;
+                }
+            }
+            aurTex.SetPixels32(aurPx); aurTex.Apply(false);
         }
 
         void PhotoSnowmen()
@@ -233,7 +303,7 @@ namespace SnowKick
         // ───────── 매 프레임 ─────────
         void EventStep(float dt)
         {
-            FlagStep();
+            FlagStep(); if (MI >= 5) { MoreStep(dt); return; }
             if (evs.Count == 0 && MI != 4) return;
             float t = Time.time;
             foreach (var e in evs)
@@ -273,9 +343,9 @@ namespace SnowKick
                     case "photo":
                         if (!EvHas("photo") && d < e.r)
                         {
-                            int have = EvCount();
-                            if (have >= EVS.Length - 1) { PhotoSnowmen(); flash = Mathf.Max(flash, .9f); EvDone("photo", 600, "하나, 둘, 셋! 눈사람 친구들과 찰칵!", e.p.x, e.p.z); }
-                            else if (Rnd < dt * .25f) Toast($"정상이에요! 이벤트 {have}/{EVS.Length - 1}개를 찾으면 특별한 일이 생겨요", 3);
+                            int have = EvFirst();
+                            if (have >= EV1) { PhotoSnowmen(); flash = Mathf.Max(flash, .9f); EvDone("photo", 600, "하나, 둘, 셋! 눈사람 친구들과 찰칵!", e.p.x, e.p.z); }
+                            else if (Rnd < dt * .25f) Toast($"정상이에요! 이벤트 {have}/{EV1}개를 찾으면 특별한 일이 생겨요", 3);
                         }
                         break;
                     case "icicle":
@@ -285,7 +355,7 @@ namespace SnowKick
                 }
             }
             if (bentTop && EvHas("bent") && bentTop.localRotation != Quaternion.identity) bentTop.localRotation = Quaternion.RotateTowards(bentTop.localRotation, Quaternion.identity, dt * 120);
-            if (bellT) bellT.localRotation = Quaternion.Euler(0, 0, Mathf.Sin(t * 9) * 18 * Mathf.Clamp01(aurT));
+            if (bellT && aurT > 0) { float w = Mathf.Clamp01(aurT) * (EvHas("bell") ? 26 : 5); bellT.localRotation = Quaternion.Euler(Mathf.Sin(t * 7) * w, 0, Mathf.Sin(t * 5.3f) * w * .15f); } // 녹으면 크게, 얼어 있을 땐 살짝만 흔들린다
             aurT = Mathf.Max(0, aurT - dt * .4f);
             if (bowlGo)
             {
@@ -307,6 +377,7 @@ namespace SnowKick
         /// 발차기가 닿는 순간 (눈덩이를 찼으면 그 지름과 위치가 들어온다)
         void EventKick(float dia, float bx, float bz)
         {
+            if (MI >= 10) { Kick3(dia); return; }
             float fx = P.x + Mathf.Sin(P.a) * .9f, fz = P.z + Mathf.Cos(P.a) * .9f;
             foreach (var e in evs)
             {
@@ -319,12 +390,12 @@ namespace SnowKick
                     case "bell":
                         if (d < e.r)
                         {
-                            aurT = 1.2f; Snd("cling"); Snd("stick", 9, .9f);
+                            aurT = 1.4f; if (EvHas("bell")) { Snd("bell"); Puff(e.p.x, 1.4f, e.p.z, 8, PGold, 1.2f, 1.5f, .04f, .8f); }
                             if (!EvHas("bell"))
                             {
-                                bellHits++; Puff(e.p.x, 1.6f, e.p.z, 14, PSnow, 1.4f, 1.5f, .04f, .7f);
+                                bellHits++; Snd("cling"); Snd("stick", 4 + bellHits, .9f); Puff(e.p.x, 1.4f, e.p.z, bellHits >= 3 ? 60 : 18, PIce, 2, 2.2f, .06f, .9f); BellStage(bellHits);
                                 if (bellIce) bellIce.localScale = new Vector3(.55f, .62f, .55f) * (1 - bellHits * .18f);
-                                if (bellHits >= 3) { if (bellIce) bellIce.gameObject.SetActive(false); EvDone("bell", 400, "얼음이 깨지고 종이 맑게 울렸어요!", e.p.x, e.p.z); }
+                                if (bellHits >= 3) { if (bellIce) bellIce.gameObject.SetActive(false); aurT = 2.4f; Snd("bell"); EvDone("bell", 400, "얼음이 깨지고 종이 맑게 울렸어요!", e.p.x, e.p.z); }
                                 else Pop($"{bellHits}/3", "", e.p.x, 2.6f, e.p.z);
                             }
                         }
@@ -347,12 +418,14 @@ namespace SnowKick
             }
         }
 
+        void StarLightOff() { if (starL) starL.transform.localPosition = new Vector3(0, -500, 0); }
+
         void Map5Night(float dt)
         {
             bool night = nightK > .5f;
-            if (aurora) { aurora.gameObject.SetActive(night); if (night) aurora.localRotation = Quaternion.Euler(0, Mathf.Sin(Time.time * .1f) * 6, 0); }
+            if (aurora) { aurora.gameObject.SetActive(night); if (night) { aurora.localRotation = Quaternion.Euler(0, Mathf.Sin(Time.time * .1f) * 6, 0); AuroraPaint(dt); } }
             if (EvHas("star")) return;
-            if (!night) { if (starT_) { Destroy(starT_.gameObject); starT_ = null; } starT = -1; return; }
+            if (!night) { if (starT_) { Destroy(starT_.gameObject); starT_ = null; } StarLightOff(); starT = -1; return; }
             if (starT < 0) { starT = 4; return; }
             if (starT_ == null)
             {
@@ -362,15 +435,17 @@ namespace SnowKick
                 var s = EvP("떨어진 별", starP.x, starP.z);
                 var core = EA(s, "sph", "#fff6b0", new Vector3(0, .35f, 0), Vector3.one * .22f); Glowify(core);
                 var beam = EA(s, "cyl", "#fff6b0", Vector3.zero, new Vector3(.06f, 6, .06f)); Glowify(beam);
-                Swap(s, "fallenstar", .95f, false, beam);
-                AddLamp(starP.x, outH(starP.x, starP.z) + .8f, starP.z, 4);
+                var sm = LowPart(s, "star", ModelMat("star"), Vector3.zero, .9f); // fallenstar 파일에는 실수로 가로등이 들어 있어서 별 모델을 쓴다
+                if (sm) { HideCode(s, sm, beam); sm.SetAsFirstSibling(); }
+                if (!starL) starL = AddLamp(0, 0, 0, 4); // 별빛은 하나만 만들어 두고 옮겨 쓴다 (밤마다 쌓이지 않게)
+                if (starL) starL.transform.localPosition = new Vector3(starP.x, outH(starP.x, starP.z) + .8f, starP.z);
                 starT_ = s; flash = Mathf.Max(flash, .25f); Snd("cling");
                 Puff(starP.x, 6, starP.z, 30, PGold, 1, 1, .06f, 1.5f);
                 Toast("반짝! 어딘가에 별똥별이 떨어졌어요. 빛기둥을 찾아가 봐요", 4, Pal.H("#ffd23f"));
                 return;
             }
-            starT_.GetChild(0).localPosition = new Vector3(0, .35f + Mathf.Sin(Time.time * 3) * .06f, 0);
-            if (Hyp(P.x - starP.x, P.z - starP.z) < 1.3f) { Destroy(starT_.gameObject); starT_ = null; EvDone("star", 600, "떨어진 별을 주웠어요!", starP.x, starP.z); }
+            starT_.GetChild(0).localPosition = new Vector3(0, .35f + Mathf.Sin(Time.time * 3) * .06f, 0); starT_.GetChild(0).localRotation = Quaternion.Euler(0, Time.time * 60, 0);
+            if (Hyp(P.x - starP.x, P.z - starP.z) < 1.3f) { Destroy(starT_.gameObject); starT_ = null; StarLightOff(); EvDone("star", 600, "떨어진 별을 주웠어요!", starP.x, starP.z); }
         }
     }
 }

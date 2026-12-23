@@ -84,7 +84,7 @@ namespace SnowKick
                 for (int i = ia; i <= ib; i += 2)
                 {
                     int q = j * N + i;
-                    if (outA[q] == 1 || hard[q] > 0) continue;
+                    if (outA[q] != 0 || hard[q] > 0) continue;
                     if (D(q) > .2f || D(q + 1) > .2f || D(q + N) > .2f) continue; // 눈이 남은 칸은 건너뜀
                     uint hsh = (uint)(i * 73856093) ^ (uint)(j * 19349663) ^ (uint)(MI * 83492791);
                     hsh ^= hsh >> 13; hsh *= 0x5bd1e995; hsh ^= hsh >> 15;

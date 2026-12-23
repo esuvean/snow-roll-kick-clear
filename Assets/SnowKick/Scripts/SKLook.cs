@@ -44,7 +44,7 @@ namespace SnowKick
             cd.renderPostProcessing = true;
             cd.antialiasing = AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (urp != null) urp.shadowDistance = 55;
+            if (urp != null && !Mob) urp.shadowDistance = 55;
 
             // 빛나는 재질: 가로등 유리, 모닥불 불꽃
             glowMat = KeepMat("glow", "_EMISSION"); SetGlow(glowMat, new Color(1, .78f, .45f), 0);
@@ -52,7 +52,7 @@ namespace SnowKick
             flameMat2 = KeepMat("glow", "_EMISSION"); SetGlow(flameMat2, new Color(1, .42f, .1f), 2.2f);
 
             // 맑은 날 공기 중에 반짝이는 눈가루 (다이아몬드 더스트)
-            sparkle = MakePs("반짝이는 눈가루", new Color(1, 1, 1), 0, "tiny", 300);
+            sparkle = MakePs("반짝이는 눈가루", new Color(1, 1, 1), 0, "oct", 300);
             var sm = sparkle.main; sm.loop = true; sm.startLifetime = new ParticleSystem.MinMaxCurve(2.5f, 4.5f); sm.startSize = new ParticleSystem.MinMaxCurve(.015f, .035f);
             var sh = sparkle.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new Vector3(26, 4, 26);
             var vel = sparkle.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;

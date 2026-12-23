@@ -58,6 +58,7 @@ namespace SnowKick.EditorTools
                 var so = new SerializedObject(a);
                 var list = so.FindProperty("m_RendererDataList");
                 if (list == null) continue;
+                if (a.name.StartsWith("Mobile")) continue; // 휴대폰용 설정에는 넣지 않는다 (휴대폰에서는 SSAO가 많이 무겁다)
                 for (int i = 0; i < list.arraySize; i++)
                 {
                     var data = list.GetArrayElementAtIndex(i).objectReferenceValue as ScriptableRendererData;

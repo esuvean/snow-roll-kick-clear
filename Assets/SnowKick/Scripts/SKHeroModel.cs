@@ -18,7 +18,7 @@ namespace SnowKick
         Bone bHips, bSpine, bChest, bNeck, bHead, bLArm, bLFore, bRArm, bRFore, bLUp, bLLeg, bLFoot, bRUp, bRLeg, bRFoot;
         Bone[] heroBones;
         Vector3 hipsRestLocal;
-        float wRoll, wRun, wKick, wFall, wMove; // 동작이 바뀔 때 부드럽게 섞기
+        float wRoll, wRun, wKick, wFall, wMove, wClimb, wSit; float heroHip = .42f; // 동작이 바뀔 때 부드럽게 섞기
 
         void TryHeroModel()
         {
@@ -61,7 +61,7 @@ namespace SnowKick
             armRestL = ArmDrop(bLArm, bLFore); armRestR = ArmDrop(bRArm, bRFore);
             // 기준 자세 저장 (캐릭터 상자 기준)
             foreach (var b in heroBones) if (b != null) b.rest = Quaternion.Inverse(box.rotation) * b.t.rotation;
-            hipsRestLocal = bHips.t.localPosition;
+            hipsRestLocal = bHips.t.localPosition; heroHip = Mathf.Clamp(bHips.t.position.y - heroVis.position.y, .2f, .7f); // 앉을 때 엉덩이 높이
         }
 
         float ArmDrop(Bone a, Bone f)
@@ -134,6 +134,10 @@ namespace SnowKick
             float fall = P.fall > 0 ? Sm(0, .18f, B.fallT - P.fall) * Sm(0, .25f, P.fall) : 0;
             wFall = Mix(wFall, fall, 1 - Mathf.Exp(-dt * 14));
 
+            wClimb = Mix(wClimb, climb.on ? 1 : 0, 1 - Mathf.Exp(-dt * 16));
+            wSit = Mix(wSit, P.sit ? 1 : 0, 1 - Mathf.Exp(-dt * 12));
+            float cl = Mathf.Sin(climb.ph) * wClimb; // 사다리: 발판 하나마다 손과 발을 번갈아 척척
+
             float ph = P.ph, mv = wMove, amp = Mix(1, 1.35f, wRun);
             float sL = Mathf.Sin(ph), sR = -sL, cL = Mathf.Cos(ph), cR = -cL;
             float breathe = Mathf.Sin(t * 2.4f);
@@ -152,25 +156,25 @@ namespace SnowKick
             // 팔: T자에서 내려서 몸 옆에 동그랗게 + 걸음 반대로 크게 흔들기
             // 목표: 팔이 수평에서 58°쯤 내려가 몸 옆으로 동그랗게 벌어진 자세 (손이 패딩 밖으로 보이게)
             float target = Mix(58, 52, mv) + breathe * 1.5f;
-            float tgt = Mix(target, 80, wRoll); // 굴릴 땐 팔을 모아서 앞으로 (끌어안지 않게)
+            float tgt = Mix(target, 80, Mathf.Max(wRoll, wClimb)); // 굴릴 땐 팔을 모아서 앞으로 (끌어안지 않게)
             float downL = tgt - armRestL, downR = tgt - armRestR;
             float fwd = -12 * (1 - wRoll); // 손이 살짝 앞으로 나와서 위에서도 보이게
             float swing = 38 * amp * mv;
             float ballR = ball != null ? rad(ball.g) : .3f;
             float pushF = -(58 + 34 * Mathf.Clamp01((ballR - .3f) / .7f)) * wRoll, kickOut = 35 * wKick, fallUp = -110 * wFall;
-            if (bLArm != null) bLArm.d = RXd(sR * swing * (1 - wRoll) + pushF + fallUp + fwd) * RZd(-armSideL * (downL - kickOut));
-            if (bRArm != null) bRArm.d = RXd(sL * swing * (1 - wRoll) + pushF + fallUp + fwd) * RZd(-armSideR * (downR - kickOut));
+            if (bLArm != null) bLArm.d = RXd(sR * swing * (1 - wRoll) + pushF + fallUp + fwd * (1 - wClimb) - 118 * wClimb - 30 * cl - 38 * wSit) * RZd(-armSideL * (downL - kickOut));
+            if (bRArm != null) bRArm.d = RXd(sL * swing * (1 - wRoll) + pushF + fallUp + fwd * (1 - wClimb) - 118 * wClimb + 30 * cl - 38 * wSit) * RZd(-armSideR * (downR - kickOut));
             if (bLFore != null) bLFore.d = RXd(-(22 + 18 * mv) * (1 - wRoll * .7f));
             if (bRFore != null) bRFore.d = RXd(-(22 + 18 * mv) * (1 - wRoll * .7f));
 
             // 다리: 짧고 통통한 걸음 (무릎을 콩콩 들어 올림)
             float th = 32 * amp * mv, kn = 48 * amp * mv;
             float kickTh = -85 * wKick;
-            if (bLUp != null) bLUp.d = RXd(-sL * th + 6 * wRoll - 30 * wFall);
-            if (bLLeg != null) bLLeg.d = RXd(Mathf.Max(0, cL) * kn + 4 * mv + 40 * wFall);
+            if (bLUp != null) bLUp.d = RXd(-sL * th + 6 * wRoll - 30 * wFall - 34 * wClimb + 28 * cl - 82 * wSit);
+            if (bLLeg != null) bLLeg.d = RXd(Mathf.Max(0, cL) * kn + 4 * mv + 40 * wFall + 48 * wClimb - 34 * cl + (sledOn ? 28 : 74) * wSit);
             if (bLFoot != null) bLFoot.d = RXd(-Mathf.Max(0, cL) * 12 * mv);
-            if (bRUp != null) bRUp.d = RXd(-sR * th * (1 - wKick) + 6 * wRoll + kickTh - 30 * wFall);
-            if (bRLeg != null) bRLeg.d = RXd(Mathf.Max(0, cR) * kn * (1 - wKick) + 4 * mv + 25 * wKick * (1 - wKick) * 4 + 40 * wFall);
+            if (bRUp != null) bRUp.d = RXd(-sR * th * (1 - wKick) + 6 * wRoll + kickTh - 30 * wFall - 34 * wClimb - 28 * cl - 82 * wSit);
+            if (bRLeg != null) bRLeg.d = RXd(Mathf.Max(0, cR) * kn * (1 - wKick) + 4 * mv + 25 * wKick * (1 - wKick) * 4 + 40 * wFall + 48 * wClimb + 34 * cl + (sledOn ? 28 : 74) * wSit);
             if (bRFoot != null) bRFoot.d = RXd(-Mathf.Max(0, cR) * 12 * mv);
 
             // 캐릭터 기준 축 → 실제 세계 회전으로 바꿔서, 부모부터 차례로 적용

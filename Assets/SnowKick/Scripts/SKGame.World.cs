@@ -9,8 +9,6 @@ namespace SnowKick
     public partial class SKGame
     {
         Transform mapRoot, villageRoot;
-        Mesh groundMesh; Texture2D maskTex; Color32[] maskPx; Vector3[] gVerts; float[] gBase; int[] gCell; float meshT;
-        Color32[] grassC, snowC, outC, iceC;
         readonly List<Light> lamps = new List<Light>();
         readonly List<Transform> flames = new List<Transform>();
         Baker bk = new Baker();
@@ -25,7 +23,10 @@ namespace SnowKick
 
         public void BuildWorld()
         {
-            if (mapRoot) Destroy(mapRoot.gameObject);
+            DestroyBaked(mapRoot); FreeMapRes();
+            foreach (var o in objCache.Values) if (o.Item1) Destroy(o.Item1);
+            foreach (var o in lowObj.Values) if (o) Destroy(o);
+            lowObj.Clear();
             mapRoot = new GameObject("Map").transform; mapRoot.SetParent(worldRoot, false);
             lamps.Clear(); lampGlow.Clear(); flames.Clear(); OB.Clear(); objCache.Clear();
             BuildGround();
@@ -38,182 +39,256 @@ namespace SnowKick
         }
 
         // ───────── 땅과 눈 ─────────
+        // 눈밭(64m)을 8 x 8 조각으로 나눠서, 눈이 바뀐 조각만 다시 만든다.
+        // 예전에는 한 칸만 치워도 눈밭 전체 그림(4MB)과 점 9만 개를 1초에 15번씩 새로 올려서 느려졌다.
+        const int CH = 8, CC = N / CH, GN = N + 1; // 조각 수, 조각 하나의 칸 수, 한 줄의 점 수
+        public const float SNOWH = .42f; // 쌓인 눈 두께 (m)
+        static int TS = 4;               // 한 칸에 그림 픽셀 수 (휴대폰은 3)
+        static int TR => N * TS;
+        class Chunk
+        {
+            public int x, y, i0 = N, j0 = N, i1 = -1, j1 = -1; // i0~j1 = 바뀐 칸 범위
+            public Mesh mesh; public Texture2D tex; public Material mat; public Color32[] px; public Vector3[] v, n;
+            public void Clear() { i0 = j0 = N; i1 = j1 = -1; }
+            public void All() { i0 = j0 = 0; i1 = j1 = N - 1; }
+        }
+        readonly Chunk[] chunks = new Chunk[CH * CH];
+        readonly float[] gBase = new float[GN * GN], gDrift = new float[GN * GN], gY = new float[GN * GN];
+        readonly float[] soft = new float[N * N], softOut = new float[N * N], softHard = new float[N * N];
+        float[] tNoise; Color32[] grassC, snowC, outC, iceC; float meshT; Mesh farMesh; Texture2D farTex; Material farMat;
+
+        // 색 얼룩용 가벼운 노이즈 (vn과 같은 모양, 사인 대신 정수 계산이라 빠르다)
+        static float hq(int i, int j) { uint h = (uint)(i * 374761393 + j * 668265263); h = (h ^ (h >> 13)) * 1274126177u; return ((h ^ (h >> 16)) & 65535) / 65535f; }
+        static float vq(float x, float z)
+        {
+            int i = Mathf.FloorToInt(x), j = Mathf.FloorToInt(z); float u = x - i, v = z - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+            return Mix(Mix(hq(i, j), hq(i + 1, j), u), Mix(hq(i, j + 1), hq(i + 1, j + 1), u), v);
+        }
+        static float DriftAt(float x, float z)
+        {
+            float pl = vn(x * .8f + 1.3f, z * .8f); pl = pl * pl * (3 - 2 * pl); // 몽글몽글한 눈 베개
+            return (vn(x * .3f + 3, z * .3f) - .5f) * .22f + (pl - .5f) * .2f + (vn(x * 1.9f, z * 1.9f + 7) - .5f) * .06f;
+        }
+
+        void FreeGround()
+        {
+            for (int c = 0; c < chunks.Length; c++) { var k = chunks[c]; if (k == null) continue; Destroy(k.mesh); Destroy(k.tex); Destroy(k.mat); chunks[c] = null; }
+            if (farMesh) Destroy(farMesh); if (farTex) Destroy(farTex); if (farMat) Destroy(farMat);
+        }
+
         void BuildGround()
         {
-            var L = new List<float>();
-            for (float x = -80; x < -32; x += 2) L.Add(x);
-            for (float x = -32; x < 32; x += .25f) L.Add(x);
-            for (float x = 32; x <= 80; x += 2) L.Add(x);
-            int n = L.Count; float wz = MD.wz; gN = n; gL = L.ToArray();
-            gVerts = new Vector3[n * n]; gBase = new float[n * n]; gCell = new int[n * n];
-            var uv = new Vector2[n * n]; var tri = new int[(n - 1) * (n - 1) * 6]; int k = 0;
-            for (int j = 0; j < n; j++) for (int i = 0; i < n; i++)
-                {
-                    float x = L[i], z = L[j] + wz; int o = j * n + i;
-                    float h = outH(x, z); gBase[o] = h; gVerts[o] = new Vector3(x, h, z);
-                    uv[o] = new Vector2((x + 32) / 64f, (z - wz + 32) / 64f);
-                    int ii = ci(x), jj = ci(z - wz);
-                    gCell[o] = ii >= 1 && jj >= 1 && ii < N && jj < N ? jj * N + ii : -1;
-                    if (i < n - 1 && j < n - 1) { tri[k++] = o; tri[k++] = o + n; tri[k++] = o + 1; tri[k++] = o + 1; tri[k++] = o + n; tri[k++] = o + n + 1; }
-                }
-            // 앞면 방향 맞추기 (위를 보게)
-            for (int t = 0; t < tri.Length; t += 3)
+            FreeGround(); TS = Mob ? 3 : 4;
+            float wz = MD.wz; int tr = TR; bool ice = MD.iceR > 0;
+            for (int j = 0; j < GN; j++) for (int i = 0; i < GN; i++) { float x = -32 + i * B.cell, z = -32 + j * B.cell + wz; int o = j * GN + i; gBase[o] = MeshH(x, z); gDrift[o] = DriftAt(x, z); }
+            // 텍셀마다 색 미리 만들기
+            if (grassC == null || grassC.Length != tr * tr) { grassC = new Color32[tr * tr]; snowC = new Color32[tr * tr]; outC = new Color32[tr * tr]; tNoise = new float[tr * tr]; iceC = null; }
+            if (ice && iceC == null) iceC = new Color32[tr * tr];
+            Color d1 = new Color(.36f, .24f, .14f), d2 = new Color(.46f, .33f, .2f), s1 = new Color(.95f, .97f, 1), s2 = new Color(.99f, .995f, 1);
+            bool rocky = MD.cliff || MD.drop.y > 0 || MI == 7; Color rk1 = new Color(.30f, .33f, .42f), rk2 = new Color(.42f, .46f, .56f); var gSl = rocky ? new float[GN * GN] : null; // 낭떠러지는 풀이나 눈 대신 바위 색
+            if (rocky) for (int j = 0; j < GN; j++) for (int i = 0; i < GN; i++) { int a = Mathf.Max(0, i - 1), b = Mathf.Min(N, i + 1), c = Mathf.Max(0, j - 1), d = Mathf.Min(N, j + 1); gSl[j * GN + i] = Hyp((gBase[j * GN + b] - gBase[j * GN + a]) / ((b - a) * B.cell), (gBase[d * GN + i] - gBase[c * GN + i]) / ((d - c) * B.cell)); }
+            for (int t = 0; t < tr * tr; t++)
             {
-                var c = Vector3.Cross(gVerts[tri[t + 1]] - gVerts[tri[t]], gVerts[tri[t + 2]] - gVerts[tri[t]]);
-                if (c.y < 0) { int s = tri[t + 1]; tri[t + 1] = tri[t + 2]; tri[t + 2] = s; }
-            }
-            groundMesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            groundMesh.vertices = gVerts; groundMesh.uv = uv; groundMesh.triangles = tri; groundMesh.RecalculateNormals(); groundMesh.RecalculateBounds();
-            { var tg = new Vector4[gVerts.Length]; for (int o = 0; o < tg.Length; o++) tg[o] = new Vector4(1, 0, 0, 1); groundMesh.tangents = tg; } // 눈 결(노멀맵)이 바르게 보이려면 접선이 필요
-            groundMesh.MarkDynamic();
-            var go = new GameObject("땅과 눈"); go.transform.SetParent(mapRoot, false);
-            go.AddComponent<MeshFilter>().sharedMesh = groundMesh;
-            var mr = go.AddComponent<MeshRenderer>();
-            maskTex = new Texture2D(TR, TR, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4 };
-            maskPx = new Color32[TR * TR];
-            var mat = SnowGroundMat(); mat.color = Color.white; if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", Color.white);
-            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", maskTex);
-            mat.mainTexture = maskTex;
-            
-            mr.sharedMaterial = mat;
-            // 텍셀마다 색 미리 만들기 (512 x 512, 한 칸에 2 x 2 텍셀)
-            grassC = new Color32[TR * TR]; snowC = new Color32[TR * TR]; outC = new Color32[TR * TR]; iceC = new Color32[TR * TR]; tNoise = new float[TR * TR];
-            var sn = MD.sn;
-            for (int t = 0; t < TR * TR; t++)
-            {
-                float x = ((t % TR) + .5f) / TR * B.W - B.W / 2, z = ((t / TR) + .5f) / TR * B.W - B.W / 2 + wz;
-                float kn = vn(x * 3.1f, z * 3.1f) * .6f + vn(x * 9, z * 9) * .4f, gn = vn(x * 1.7f, z * 1.7f), g2 = vn(x * 14, z * 14);
-                tNoise[t] = vn(x * 1.6f + 11, z * 1.6f) * .75f + vn(x * 3.4f, z * 3.4f + 5) * .25f;
+                float x = ((t % tr) + .5f) / tr * B.W - B.W / 2, z = ((t / tr) + .5f) / tr * B.W - B.W / 2 + wz;
+                float kn = vq(x * 3.1f, z * 3.1f) * .6f + vq(x * 9, z * 9) * .4f, gn = vq(x * 1.7f, z * 1.7f), g2 = vq(x * 14, z * 14);
+                tNoise[t] = vq(x * 1.6f + 11, z * 1.6f) * .75f + vq(x * 3.4f, z * 3.4f + 5) * .25f;
                 var gr = Color.Lerp(MD.gr1, MD.gr2, gn * .7f + g2 * .3f);
                 float cd = Hyp(x - .3f, z + .6f) + (kn - .5f) * 1.4f;
-                gr = Color.Lerp(Color.Lerp(new Color(.36f, .24f, .14f), new Color(.46f, .33f, .2f), g2), gr, Sm(3.1f, 4.5f, cd));
-                float sp = (float)((t * 2654435761u) % 1000) / 1000f; // 잔디 점무늬
+                if (cd < 4.5f) gr = Color.Lerp(Color.Lerp(d1, d2, g2), gr, Sm(3.1f, 4.5f, cd));
                 gr = new Color(gr.r * 1.22f + .05f, gr.g * 1.38f + .08f, gr.b * 1.05f + .03f) * (.95f + .08f * g2); // 또렷한 아기자기 풀색
-                { var c = G2c(gr); c.a = 20; grassC[t] = c; }
-                var sc = Color.Lerp(new Color(.95f, .97f, 1), new Color(.99f, .995f, 1), kn); // 진짜 눈처럼 거의 고른 흰색, 명암은 빛이 만든다 sc = new Color(sc.r * sn.r, sc.g * sn.g, sc.b * sn.b);
+                float lk = LakeK(x, z); if (lk > 0) { float ib = vq(x * .4f + 2, z * .4f), st = vq(x * 2.6f + z * .7f, z * .5f); gr = Color.Lerp(gr, Color.Lerp(Color.Lerp(new Color(.42f, .72f, .88f), new Color(.62f, .86f, .95f), ib), Color.white, Sm(.72f, .95f, st) * .35f), lk); } // 호수: 맑은 얼음
+                float rs = 0, dp = 0;
+                if (rocky)
+                {
+                    float fx = ((t % tr) + .5f) / TS, fz = ((t / tr) + .5f) / TS; int gi = (int)fx, gj = (int)fz, o = gj * GN + gi; fx -= gi; fz -= gj;
+                    float sl = Mix(Mix(gSl[o], gSl[o + 1], fx), Mix(gSl[o + GN], gSl[o + GN + 1], fx), fz), eg = Mathf.Max(Mathf.Abs(x), Mathf.Abs(z - wz));
+                    rs = Sm(.6f, 1.15f, sl) * (1 - Sm(25, 31, eg)); dp = Sm(-1, -14, gBase[o]);
+                    if (rs > 0) gr = Color.Lerp(gr, Color.Lerp(rk1, rk2, kn), rs);
+                }
+                { var c = G2c(gr); c.a = (byte)(20 + 170 * lk); grassC[t] = c; }
+                var sc = Color.Lerp(s1, s2, kn); // 진짜 눈처럼 거의 고른 흰색, 명암은 빛이 만든다
                 { var c = G2c(sc); c.a = 70; snowC[t] = c; }
-                { var c = G2c(new Color(sc.r * .9f, sc.g * .93f, sc.b * .98f)); c.a = 60; outC[t] = c; }
+                { var oc = new Color(sc.r * .9f, sc.g * .93f, sc.b * .98f); if (rocky) { oc = Color.Lerp(oc, Color.Lerp(rk1, rk2, kn), rs * .85f); oc = Color.Lerp(oc, new Color(.36f, .46f, .66f), dp * .55f); } var c = G2c(oc); c.a = 60; outC[t] = c; }
+                if (ice)
                 {
                     // 얼음 오브젝트처럼: 맑은 파스텔 하늘색 + 넓고 부드러운 광택 띠 + 작은 반짝임 (금은 그리지 않음)
-                    float ib = vn(x * .45f + 2, z * .45f);
+                    float ib = vq(x * .45f + 2, z * .45f);
                     var ic = Color.Lerp(new Color(.55f, .86f, .98f), new Color(.74f, .94f, 1), ib);
                     float band = Mathf.Sin((x + z) * 1.1f + ib * 3) * .5f + .5f; band = band * band * band * band;
                     ic = Color.Lerp(ic, new Color(.93f, .99f, 1), band * .55f);
-                    float gl = vn(x * 9, z * 9); if (gl > .86f) ic = Color.Lerp(ic, Color.white, (gl - .86f) * 5);
+                    float gl = vq(x * 9, z * 9); if (gl > .86f) ic = Color.Lerp(ic, Color.white, (gl - .86f) * 5);
                     var icc = G2c(ic); icc.a = 190; iceC[t] = icc; // 알파 = 반들반들한 정도
                 }
             }
-            // 눈 표면의 완만한 굴곡 (바람에 쌓인 눈 더미 느낌)
-            gDrift = new float[gVerts.Length];
-            for (int o = 0; o < gVerts.Length; o++) { float x = gVerts[o].x, z = gVerts[o].z; float pl = vn(x * .8f + 1.3f, z * .8f); pl = pl * pl * (3 - 2 * pl); // 몽글몽글한 눈 베개
-                gDrift[o] = (vn(x * .3f + 3, z * .3f) - .5f) * .22f + (pl - .5f) * .2f + (vn(x * 1.9f, z * 1.9f + 7) - .5f) * .06f; }
-            gF = new Vector2[gVerts.Length];
-            for (int o = 0; o < gVerts.Length; o++) gF[o] = new Vector2((gVerts[o].x + B.W / 2) / B.cell - .5f, (gVerts[o].z - wz + B.W / 2) / B.cell - .5f);
-            maskDirty = true; meshT = 0;
-            UpdateSnowMesh(1);
+            var root = Part.Pivot(mapRoot, "땅과 눈", Vector3.zero);
+            // 조각 만들기: 점 33 x 33, 그림은 가장자리가 이어지게 한 칸씩 더 넓게
+            const int V = CC + 1; int px = (CC + 2) * TS;
+            var tri = new int[CC * CC * 6]; int kk = 0;
+            for (int j = 0; j < CC; j++) for (int i = 0; i < CC; i++) { int o = j * V + i; tri[kk++] = o; tri[kk++] = o + V; tri[kk++] = o + 1; tri[kk++] = o + 1; tri[kk++] = o + V; tri[kk++] = o + V + 1; }
+            var uv = new Vector2[V * V]; var tg = new Vector4[V * V];
+            for (int j = 0; j < V; j++) for (int i = 0; i < V; i++) { uv[j * V + i] = new Vector2((i + 1f) / (CC + 2), (j + 1f) / (CC + 2)); tg[j * V + i] = new Vector4(1, 0, 0, 1); }
+            const float DT = 56f / N; // 눈 결: 눈밭 전체에 56번 반복
+            var baseMat = SnowGroundMat();
+            for (int cy = 0; cy < CH; cy++) for (int cxi = 0; cxi < CH; cxi++)
+                {
+                    var c = new Chunk { x = cxi, y = cy, v = new Vector3[V * V], n = new Vector3[V * V], px = new Color32[px * px] }; chunks[cy * CH + cxi] = c;
+                    float lo = 1e9f, hi = -1e9f;
+                    for (int j = 0; j < V; j++) for (int i = 0; i < V; i++)
+                        {
+                            int gi = cxi * CC + i, gj = cy * CC + j; float h = gBase[gj * GN + gi]; lo = Mathf.Min(lo, h); hi = Mathf.Max(hi, h);
+                            c.v[j * V + i] = new Vector3(-32 + gi * B.cell, h, -32 + gj * B.cell + wz); c.n[j * V + i] = Vector3.up;
+                        }
+                    c.mesh = new Mesh { name = "눈 조각" }; c.mesh.MarkDynamic(); c.mesh.vertices = c.v; c.mesh.normals = c.n; c.mesh.uv = uv; c.mesh.tangents = tg; c.mesh.triangles = tri;
+                    float w = CC * B.cell; c.mesh.bounds = new Bounds(new Vector3(-32 + (cxi + .5f) * w, (lo + hi) / 2 + .3f, -32 + (cy + .5f) * w + wz), new Vector3(w, hi - lo + 1.4f, w));
+                    c.tex = new Texture2D(px, px, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = Mob ? 1 : 4 };
+                    c.mat = new Material(baseMat); c.mat.mainTexture = c.tex; c.mat.SetTexture("_BaseMap", c.tex);
+                    c.mat.SetTextureScale("_DetailAlbedoMap", new Vector2((CC + 2) * DT, (CC + 2) * DT)); c.mat.SetTextureOffset("_DetailAlbedoMap", new Vector2((cxi * CC - 1) * DT, (cy * CC - 1) * DT));
+                    var go = new GameObject("눈 조각"); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = c.mesh; go.AddComponent<MeshRenderer>().sharedMaterial = c.mat;
+                }
+            BuildFarGround(root, baseMat);
+            maskDirty = hardDirty = true; meshT = 0; // 실제 눈 모양은 저장된 눈을 읽은 뒤 첫 화면에서 한 번에 만든다
         }
-        const int TS = 4, TR = 256 * TS; // 텍스처: 한 칸에 4 x 4 픽셀 (1024 x 1024)
-        public const float SNOWH = .42f; // 쌓인 눈 두께 (m)
-        float[] gDrift;
-        float[] tNoise; readonly float[] soft = new float[N * N]; Vector2[] gF;
-        int dI0 = N, dJ0 = N, dI1 = -1, dJ1 = -1;
-        public void MarkCell(int q) { int i = q % N, j = q / N; if (i < dI0) dI0 = i; if (i > dI1) dI1 = i; if (j < dJ0) dJ0 = j; if (j > dJ1) dJ1 = j; }
-        static Color32 G2c(Color c) => new Color(Mathf.LinearToGammaSpace(Mathf.Clamp01(c.r)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.g)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.b)), 1);
-        float SoftAt(float fx, float fz)
-        {
-            int i = Mathf.FloorToInt(fx), j = Mathf.FloorToInt(fz); float u = fx - i, v = fz - j;
-            float a = SoftQ(i, j), b2 = SoftQ(i + 1, j), c = SoftQ(i, j + 1), d = SoftQ(i + 1, j + 1);
-            return Mix(Mix(a, b2, u), Mix(c, d, u), v);
-        }
-        float SoftQ(int i, int j) => i < 0 || j < 0 || i >= N || j >= N ? 1 : soft[j * N + i];
 
-        // 눈 경계를 부드럽게: 칸을 살짝 흐리게 한 뒤, 텍스처는 2배로 촘촘하게, 땅은 흐린 값으로 높이를 준다
-        void UpdateSnowMesh(float dt)
+        /// 눈밭 바깥(갈 수 없는 먼 땅): 한 번만 만들고 바뀌지 않는다. 눈밭과 만나는 곳은 살짝 아래로 겹쳐서 틈이 안 보이게 한다
+        void BuildFarGround(Transform root, Material m)
         {
-            meshT -= dt; if (meshT > 0 || groundMesh == null) return;
-            bool full = maskDirty || hardDirty, part = dI1 >= 0;
-            if (!full && !part) return;
-            meshT = 1 / 15f;
-            int i0 = 0, j0 = 0, i1 = N - 1, j1 = N - 1;
-            if (!full) { i0 = Mathf.Max(0, dI0 - 4); j0 = Mathf.Max(0, dJ0 - 4); i1 = Mathf.Min(N - 1, dI1 + 4); j1 = Mathf.Min(N - 1, dJ1 + 4); }
-            maskDirty = hardDirty = false; dI0 = dJ0 = N; dI1 = dJ1 = -1;
-            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+            float wz = MD.wz; const int H = 81; var v = new Vector3[H * H]; var uv = new Vector2[H * H]; var tg = new Vector4[H * H]; var T3 = new List<int>();
+            for (int j = 0; j < H; j++) for (int i = 0; i < H; i++)
                 {
-                    // 5 x 5 가우시안으로 흐려서 네모 계단 모양 대신 둥근 눈 가장자리
-                    float s = 0;
-                    for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++)
-                        { int ii = i + a, jj = j + b; s += BW[a + 2] * BW[b + 2] * (ii < 0 || jj < 0 || ii >= N || jj >= N ? 1 : D(jj * N + ii)); }
-                    soft[j * N + i] = s / 256f;
-                    if (full)
-                    {
-                        float so = 0, sh = 0;
-                        for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++)
-                            { int ii = Mathf.Clamp(i + a, 0, N - 1), jj = Mathf.Clamp(j + b, 0, N - 1), q2 = jj * N + ii; float w = BW[a + 2] * BW[b + 2]; so += w * outA[q2]; sh += w * (hard[q2] > 0 ? 1 : 0); }
-                        softOut[j * N + i] = so / 256f; softHard[j * N + i] = sh / 256f;
-                    }
+                    float x = -80 + i * 2, z = -80 + j * 2, e = Mathf.Max(Mathf.Abs(x), Mathf.Abs(z)); int o = j * H + i;
+                    v[o] = new Vector3(x, MeshH(x, z + wz) + SNOWH + DriftAt(x, z + wz) - (e <= 30 ? .5f : e <= 32 ? .12f : 0), z + wz); uv[o] = new Vector2((x + 32) / 64, (z + 32) / 64); tg[o] = new Vector4(1, 0, 0, 1);
+                    if (i < H - 1 && j < H - 1 && !(x >= -30 && x + 2 <= 30 && z >= -30 && z + 2 <= 30)) { T3.Add(o); T3.Add(o + H); T3.Add(o + 1); T3.Add(o + 1); T3.Add(o + H); T3.Add(o + H + 1); }
                 }
-            int t0x = Mathf.Max(0, i0 * TS - TS), t1x = Mathf.Min(TR - 1, i1 * TS + 2 * TS), t0y = Mathf.Max(0, j0 * TS - TS), t1y = Mathf.Min(TR - 1, j1 * TS + 2 * TS);
-            for (int ty = t0y; ty <= t1y; ty++) for (int tx = t0x; tx <= t1x; tx++)
-                {
-                    int t = ty * TR + tx, q = (ty / TS) * N + (tx / TS);
-                    float fxp = (tx + .5f) / TS - .5f, fzp = (ty + .5f) / TS - .5f;
-                    float fo = Bil(softOut, fxp, fzp, 1), fhd = Bil(softHard, fxp, fzp, 0);
-                    float ko = Sm(.42f, .58f, fo + (tNoise[t] - .5f) * .08f);
-                    if (ko >= 1) { maskPx[t] = outC[t]; continue; }
-                    float f = SoftAt(fxp, fzp), fn = f + (tNoise[t] - .5f) * .07f;
-                    float k = Sm(.47f, .53f, fn);
-                    var g = grassC[t];
-                    // 눈 바로 옆 잔디는 살짝 어둡게 (눈 더미가 만든 그늘 → 두께감)
-                    float sh = Sm(.2f, .46f, fn) * (1 - k) * .22f;
-                    if (sh > 0) g = new Color32((byte)(g.r * (1 - sh)), (byte)(g.g * (1 - sh)), (byte)(g.b * (1 - sh * .6f)), g.a);
-                    float fh2 = fhd + (tNoise[t] - .5f) * .06f;
-                    var sc = Color32.Lerp(snowC[t], iceC[t], Sm(.47f, .53f, fh2));
-                    // 얼음 테두리: 바깥은 하얀 서리 턱, 안쪽은 진한 하늘색 선 → 눈과 얼음이 또렷하게 나뉨
-                    if (fh2 > .3f && fh2 < .72f)
-                    {
-                        float wr = 1 - Mathf.Abs(fh2 - .42f) / .1f, br = 1 - Mathf.Abs(fh2 - .58f) / .07f;
-                        if (wr > 0) sc = Color32.Lerp(sc, new Color32(255, 255, 255, 90), wr * .8f);
-                        if (br > 0) sc = Color32.Lerp(sc, new Color32(96, 176, 236, 200), br * .75f);
-                    }
-                    float lip = Sm(.53f, .6f, fn) * (1 - Sm(.6f, .75f, fn)); // 가장자리 바로 안쪽: 두툼한 눈 턱이 빛을 받아 밝음
-                    if (lip > 0) sc = Color32.Lerp(sc, new Color32(255, 255, 255, sc.a), lip * .5f);
-                    maskPx[t] = Color32.Lerp(Color32.Lerp(g, sc, k), outC[t], ko);
-                }
-            maskTex.SetPixels32(maskPx); maskTex.Apply(false);
-            float fi0 = i0 - 1, fi1 = i1 + 1, fj0 = j0 - 1, fj1 = j1 + 1;
-            int vi0 = gN, vi1 = -1, vj0 = gN, vj1 = -1;
-            for (int o = 0; o < gVerts.Length; o++)
-            {
-                var c = gF[o];
-                if (!full && (c.x < fi0 || c.x > fi1 || c.y < fj0 || c.y > fj1)) continue;
-                int vi = o % gN, vj = o / gN; if (vi < vi0) vi0 = vi; if (vi > vi1) vi1 = vi; if (vj < vj0) vj0 = vj; if (vj > vj1) vj1 = vj;
-                float f = gCell[o] < 0 ? 1 : SoftAt(c.x, c.y); f = Sm(.22f, .78f, f);
-                f = 1 - (1 - f) * (1 - f); // 가장자리가 둥글게 부풀도록
-                float ice = gCell[o] < 0 ? 0 : Sm(.3f, .7f, Bil(softHard, c.x, c.y, 0));
-                gVerts[o].y = gBase[o] + f * (SNOWH + gDrift[o]) * (1 - ice * .7f); // 얼음은 납작, 둘레 눈은 소복
-            }
-            // 바뀐 곳만 노멀(빛 받는 방향)을 다시 계산 — 전체를 다시 계산하는 것보다 훨씬 빠르다
-            if (gNorm == null || gNorm.Length != gVerts.Length) { gNorm = new Vector3[gVerts.Length]; vi0 = 0; vj0 = 0; vi1 = gN - 1; vj1 = gN - 1; }
-            for (int vj = Mathf.Max(0, vj0 - 1); vj <= Mathf.Min(gN - 1, vj1 + 1); vj++)
-                for (int vi = Mathf.Max(0, vi0 - 1); vi <= Mathf.Min(gN - 1, vi1 + 1); vi++)
-                {
-                    int a = Mathf.Max(0, vi - 1), b = Mathf.Min(gN - 1, vi + 1), c = Mathf.Max(0, vj - 1), d = Mathf.Min(gN - 1, vj + 1);
-                    float dx = (gVerts[vj * gN + b].y - gVerts[vj * gN + a].y) / Mathf.Max(1e-3f, gL[b] - gL[a]);
-                    float dz = (gVerts[d * gN + vi].y - gVerts[c * gN + vi].y) / Mathf.Max(1e-3f, gL[d] - gL[c]);
-                    gNorm[vj * gN + vi] = new Vector3(-dx, 1, -dz).normalized;
-                }
-            groundMesh.vertices = gVerts; groundMesh.normals = gNorm; groundMesh.RecalculateBounds();
+            farMesh = new Mesh { name = "먼 땅" }; farMesh.vertices = v; farMesh.uv = uv; farMesh.tangents = tg; farMesh.triangles = T3.ToArray(); farMesh.RecalculateNormals(); farMesh.RecalculateBounds();
+            farTex = new Texture2D(2, 2, TextureFormat.RGBA32, false); farTex.SetPixels32(new[] { outC[0], outC[0], outC[0], outC[0] }); farTex.Apply(false);
+            farMat = m; farMat.mainTexture = farTex; farMat.SetTexture("_BaseMap", farTex);
+            var go = new GameObject("먼 땅"); go.transform.SetParent(root, false); go.AddComponent<MeshFilter>().sharedMesh = farMesh; var r = go.AddComponent<MeshRenderer>(); r.sharedMaterial = farMat; r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
-        int gN; float[] gL; Vector3[] gNorm;
-        readonly float[] softOut = new float[N * N], softHard = new float[N * N];
+
+        static Color32 G2c(Color c) => new Color(Mathf.LinearToGammaSpace(Mathf.Clamp01(c.r)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.g)), Mathf.LinearToGammaSpace(Mathf.Clamp01(c.b)), 1);
+
+        /// 이 칸이 바뀌었다고 표시 (모양과 색이 5칸 떨어진 곳까지 조금씩 달라지므로 옆 조각도 함께)
+        public void MarkCell(int q)
+        {
+            int i = q % N, j = q / N, a0 = Mathf.Max(0, (i - 5) / CC), a1 = Mathf.Min(CH - 1, (i + 5) / CC), b0 = Mathf.Max(0, (j - 5) / CC), b1 = Mathf.Min(CH - 1, (j + 5) / CC);
+            for (int b = b0; b <= b1; b++) for (int a = a0; a <= a1; a++)
+                {
+                    var c = chunks[b * CH + a]; if (c == null) continue;
+                    if (i < c.i0) c.i0 = i; if (i > c.i1) c.i1 = i; if (j < c.j0) c.j0 = j; if (j > c.j1) c.j1 = j;
+                }
+        }
+
+        static readonly float[] BW = { 1, 4, 6, 4, 1 };
+        float D(int q) => outA[q] != 0 ? 1 : disp[q] / 255f;
         static float Bil(float[] a, float fx, float fz, float edge)
         {
             int i = Mathf.FloorToInt(fx), j = Mathf.FloorToInt(fz); float u = fx - i, v = fz - j;
+            if (i >= 0 && j >= 0 && i < N - 1 && j < N - 1) { int o = j * N + i; float p = a[o], r = a[o + N]; p += (a[o + 1] - p) * u; r += (a[o + N + 1] - r) * u; return p + (r - p) * v; }
             float Q(int x, int z) => x < 0 || z < 0 || x >= N || z >= N ? edge : a[z * N + x];
             return Mix(Mix(Q(i, j), Q(i + 1, j), u), Mix(Q(i, j + 1), Q(i + 1, j + 1), u), v);
         }
-        static readonly float[] BW = { 1, 4, 6, 4, 1 };
-        float D(int q) => q < 0 || q >= N * N ? 1 : outA[q] == 1 ? 1 : disp[q] / 255f;
+
+        // 눈 경계를 부드럽게: 칸을 살짝 흐리게 한 뒤, 그림은 더 촘촘하게, 땅은 흐린 값으로 높이를 준다
+        void UpdateSnowMesh(float dt)
+        {
+            meshT -= dt; if (meshT > 0 || chunks[0] == null) return;
+            bool full = maskDirty || hardDirty, any = full;
+            if (full) foreach (var c in chunks) c.All(); else foreach (var c in chunks) if (c.i1 >= 0) { any = true; break; }
+            if (!any) return;
+            meshT = 1 / 15f; maskDirty = hardDirty = false;
+            // 1) 칸 흐리게 (5 x 5 가우시안 → 네모 계단 대신 둥근 눈 가장자리)
+            if (full) SoftRange(0, 0, N - 1, N - 1, true);
+            else foreach (var c in chunks) if (c.i1 >= 0) SoftRange(c.i0 - 2, c.j0 - 2, c.i1 + 2, c.j1 + 2, false);
+            // 2) 높이
+            foreach (var c in chunks) if (c.i1 >= 0) HeightRange(c);
+            // 3) 바뀐 조각만 점, 빛 방향, 그림을 새로 올린다
+            foreach (var c in chunks) if (c.i1 >= 0) { ChunkMesh(c); ChunkTex(c); c.Clear(); }
+        }
+        void SoftRange(int i0, int j0, int i1, int j1, bool full)
+        {
+            i0 = Mathf.Max(0, i0); j0 = Mathf.Max(0, j0); i1 = Mathf.Min(N - 1, i1); j1 = Mathf.Min(N - 1, j1);
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+                {
+                    float s = 0, so = 0, sh = 0;
+                    for (int b = -2; b <= 2; b++) for (int a = -2; a <= 2; a++)
+                        {
+                            int ii = i + a, jj = j + b; float w = BW[a + 2] * BW[b + 2]; bool o = ii < 0 || jj < 0 || ii >= N || jj >= N;
+                            s += o ? w : w * D(jj * N + ii);
+                            if (full) { int q2 = Mathf.Clamp(jj, 0, N - 1) * N + Mathf.Clamp(ii, 0, N - 1); if (outA[q2] != 0) so += w; if (hard[q2] > 0) sh += w; }
+                        }
+                    int q = j * N + i; soft[q] = s / 256f; if (full) { softOut[q] = so / 256f; softHard[q] = sh / 256f; }
+                }
+        }
+        void HeightRange(Chunk c)
+        {
+            int i0 = Mathf.Max(c.x * CC, c.i0 - 3), i1 = Mathf.Min((c.x + 1) * CC, c.i1 + 4), j0 = Mathf.Max(c.y * CC, c.j0 - 3), j1 = Mathf.Min((c.y + 1) * CC, c.j1 + 4);
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+                {
+                    int o = j * GN + i; bool edge = i < 1 || j < 1 || i >= N || j >= N;
+                    float f = edge ? 1 : Sm(.22f, .78f, Bil(soft, i - .5f, j - .5f, 1)); f = 1 - (1 - f) * (1 - f); // 가장자리가 둥글게 부풀도록
+                    float ice = edge ? 0 : Sm(.3f, .7f, Bil(softHard, i - .5f, j - .5f, 0));
+                    gY[o] = gBase[o] + f * (SNOWH + gDrift[o]) * (1 - ice * .7f); // 얼음은 납작, 둘레 눈은 소복
+                }
+        }
+        void ChunkMesh(Chunk c)
+        {
+            const int V = CC + 1; int ox = c.x * CC, oy = c.y * CC;
+            int i0 = Mathf.Max(0, c.i0 - 4 - ox), i1 = Mathf.Min(CC, c.i1 + 5 - ox), j0 = Mathf.Max(0, c.j0 - 4 - oy), j1 = Mathf.Min(CC, c.j1 + 5 - oy);
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+                {
+                    int gi = ox + i, gj = oy + j, a = Mathf.Max(0, gi - 1), b = Mathf.Min(N, gi + 1), e = Mathf.Max(0, gj - 1), d = Mathf.Min(N, gj + 1);
+                    c.v[j * V + i].y = gY[gj * GN + gi];
+                    float dx = (gY[gj * GN + b] - gY[gj * GN + a]) / ((b - a) * B.cell), dz = (gY[d * GN + gi] - gY[e * GN + gi]) / ((d - e) * B.cell);
+                    c.n[j * V + i] = new Vector3(-dx, 1, -dz).normalized;
+                }
+            const UnityEngine.Rendering.MeshUpdateFlags F = UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds | UnityEngine.Rendering.MeshUpdateFlags.DontValidateIndices;
+            c.mesh.SetVertices(c.v, 0, c.v.Length, F); c.mesh.SetNormals(c.n, 0, c.n.Length, F);
+        }
+        void ChunkTex(Chunk c)
+        {
+            int tr = TR, W = (CC + 2) * TS, ox = (c.x * CC - 1) * TS, oy = (c.y * CC - 1) * TS;
+            int x0 = Mathf.Max(0, (c.i0 - 3) * TS - ox), x1 = Mathf.Min(W - 1, (c.i1 + 4) * TS - ox), y0 = Mathf.Max(0, (c.j0 - 3) * TS - oy), y1 = Mathf.Min(W - 1, (c.j1 + 4) * TS - oy);
+            if (c.i0 == 0) x0 = 0; if (c.i1 == N - 1) x1 = W - 1; if (c.j0 == 0) y0 = 0; if (c.j1 == N - 1) y1 = W - 1;
+            if (x1 < x0 || y1 < y0) return;
+            for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
+                {
+                    int tx = Mathf.Clamp(ox + x, 0, tr - 1), ty = Mathf.Clamp(oy + y, 0, tr - 1);
+                    c.px[y * W + x] = Texel(ty * tr + tx, (tx + .5f) / TS - .5f, (ty + .5f) / TS - .5f);
+                }
+            c.tex.SetPixels32(c.px); c.tex.Apply(false);
+        }
+        static readonly Color32 C_FROST = new Color32(255, 255, 255, 90), C_ICELINE = new Color32(96, 176, 236, 200);
+        Color32 Texel(int t, float fxp, float fzp)
+        {
+            float tn = tNoise[t] - .5f, ko = Sm(.42f, .58f, Bil(softOut, fxp, fzp, 1) + tn * .08f);
+            if (ko >= 1) return outC[t];
+            float fn = Bil(soft, fxp, fzp, 1) + tn * .07f, k = Sm(.47f, .53f, fn);
+            var g = grassC[t];
+            // 눈 바로 옆 잔디는 살짝 어둡게 (눈 더미가 만든 그늘 → 두께감)
+            float sh = Sm(.2f, .46f, fn) * (1 - k) * .22f;
+            if (sh > 0) g = new Color32((byte)(g.r * (1 - sh)), (byte)(g.g * (1 - sh)), (byte)(g.b * (1 - sh * .6f)), g.a);
+            if (k <= 0) return ko <= 0 ? g : Color32.Lerp(g, outC[t], ko);
+            var sc = snowC[t];
+            if (iceC != null)
+            {
+                float fh2 = Bil(softHard, fxp, fzp, 0) + tn * .06f;
+                if (fh2 > .3f)
+                {
+                    sc = Color32.Lerp(sc, iceC[t], Sm(.47f, .53f, fh2));
+                    // 얼음 테두리: 바깥은 하얀 서리 턱, 안쪽은 진한 하늘색 선 → 눈과 얼음이 또렷하게 나뉨
+                    if (fh2 < .72f)
+                    {
+                        float wr = 1 - Mathf.Abs(fh2 - .42f) / .1f, br = 1 - Mathf.Abs(fh2 - .58f) / .07f;
+                        if (wr > 0) sc = Color32.Lerp(sc, C_FROST, wr * .8f);
+                        if (br > 0) sc = Color32.Lerp(sc, C_ICELINE, br * .75f);
+                    }
+                }
+            }
+            float lip = Sm(.53f, .6f, fn) * (1 - Sm(.6f, .75f, fn)); // 가장자리 바로 안쪽: 두툼한 눈 턱이 빛을 받아 밝음
+            if (lip > 0) sc = Color32.Lerp(sc, new Color32(255, 255, 255, sc.a), lip * .5f);
+            var o = k >= 1 ? sc : Color32.Lerp(g, sc, k);
+            return ko <= 0 ? o : Color32.Lerp(o, outC[t], ko);
+        }
 
         // ───────── 풍경 ─────────
         string[][] GT = {
@@ -300,14 +375,23 @@ namespace SnowKick
             put("cone", M(T(x, h + 2.02f, z), Sc(.26f, .2f, .26f)), "#5f5566"); put("mid", M(T(x, h + 2.14f, z), Sc(.2f, .09f, .2f)), SN);
             AddLamp(x, h + 1.87f, z, 4.5f);
         }
-        void AddLamp(float x, float y, float z, float range)
+        Light AddLamp(float x, float y, float z, float range)
         {
-            if (lamps.Count >= 24) return;
+            if (lamps.Count >= 24) return null;
             var g = new GameObject("등불 빛"); g.transform.SetParent(mapRoot, false); g.transform.localPosition = new Vector3(x, y, z);
             var l = g.AddComponent<Light>(); l.type = LightType.Point; l.color = new Color(1, .7f, .35f); l.range = range; l.intensity = 0; l.shadows = LightShadows.None;
-            lamps.Add(l);
+            lamps.Add(l); return l;
         }
-        void SetLampsNight(float nt) { foreach (var l in lamps) if (l) l.intensity = nt * 3f; }
+        /// 등불 빛은 밤에, 화면 근처 것만 켠다 (낮에는 계산에서 아예 뺀다)
+        void SetLampsNight(float nt)
+        {
+            foreach (var l in lamps)
+            {
+                if (!l) continue; var p = l.transform.localPosition;
+                bool on = nt > .02f && (cine != null || Hyp(p.x - cam.x, p.z - cam.z) < 24);
+                if (l.enabled != on) l.enabled = on; if (on) l.intensity = nt * 3f;
+            }
+        }
         void Cabin(float x, float z, float a, string c1, string c2, float k = 1)
         {
             if (PlaceModel("cabin", x, outH(x, z) - .1f, z, 3.8f * k, false, a)) { AddLamp(x, outH(x, z) + 1.2f, z, 5.5f); return; }
@@ -342,11 +426,13 @@ namespace SnowKick
             for (int i = 0; i < 4; i++) put("cone", M(T(x + (R1() - .5f) * k * .7f, h - .05f, z + (R1() - .5f) * k * .5f), RZ((R1() - .5f) * .8f), RX((R1() - .5f) * .6f), Sc(.2f * k, (.7f + R1() * .9f) * k, .2f * k)), C[i % 3]);
         }
 
-        List<Vector2> Contour(float off, float st)
+        /// 테두리를 따라가는 점들. f = 다른 모양으로 따라가기, 시작점과 방향을 주면 안쪽 구멍도 따라간다
+        List<Vector2> Contour(float off, float st, Func<float, float, float> f = null, float sx = 0, float sz = float.NaN, int dir = -1)
         {
-            Vector3 g(float x, float z) { const float e = .02f; float s = sd(x, z); return new Vector3((sd(x + e, z) - s) / e, (sd(x, z + e) - s) / e, s); }
-            float X = 0, Z = MD.wz + 36; int guard = 0;
-            while (sd(X, Z) > off && guard++ < 4000) Z -= .05f;
+            if (f == null) f = sd;
+            Vector3 g(float x, float z) { const float e = .02f; float s = f(x, z); return new Vector3((f(x + e, z) - s) / e, (f(x, z + e) - s) / e, s); }
+            float X = sx, Z = float.IsNaN(sz) ? MD.wz + 36 : sz; int guard = 0;
+            while (f(X, Z) > off && guard++ < 4000) Z += .05f * dir;
             float x0 = X, z0 = Z; var p = new List<Vector2>();
             for (int i = 0; i < 900; i++)
             {
@@ -368,11 +454,12 @@ namespace SnowKick
         void BuildScenery()
         {
             int VM = MD.vb; bk.Clear(); seed = 7 + MI * 131; float wz = MD.wz;
+            batching = true;
             int nT = new[] { 140, 170, 110, 110, 100 }[VM];
             for (int i = 0, n = 0; n < nT && i < 4000; i++)
             {
                 float x = (R1() - .5f) * 118, z = wz - 4 + (R1() - .5f) * 112, s = sd(x, z);
-                if (s < 2.8f || sd(x, z - 3) < .8f && s < 7 || sd(x, z - 7) < -1) continue;
+                if (NoScenery(x, z) || s < 2.8f || sd(x, z - 3) < .8f && s < 7 || sd(x, z - 7) < -1) continue;
                 n++; float k = .85f + R1() * .75f;
                 bool bl = VM == 1 ? n % 3 == 0 : VM == 2 ? n % 5 == 0 : false;
                 if (PlaceModel(bl ? "bloom" : "pine", x, outH(x, z) - .05f, z, (bl ? 3.6f : 3.3f) * k, true, R1() * 6.28f)) continue;
@@ -383,18 +470,20 @@ namespace SnowKick
             for (int i = 0; i < nR; i++)
             {
                 float x = (R1() - .5f) * 84, z = wz + (R1() - .5f) * 84, s = sd(x, z);
-                if (s < 1.6f || s > 18) continue;
+                if (s < 1.6f || s > 18 || NoScenery(x, z)) continue;
                 float k = .4f + R1() * (VM > 2 ? 1.3f : .7f);
                 if (VM == 4 && i % 3 == 0) { if (!PlaceModel("ice", x, outH(x, z) - .05f, z, 1.4f * (k + .4f), true, R1() * 6.28f)) Ice(x, z, k + .4f); }
                 else if (i % 2 == 1 || VM > 2) { if (!PlaceModel("rock", x, outH(x, z), z, 2 * k, false, R1() * 6.28f)) Rock(x, z, k); }
                 else { if (!PlaceModel("bush", x, outH(x, z), z, 1.6f * (k + .35f), false, R1() * 6.28f)) Bush(x, z, k + .35f); }
             }
+            MoreRocks();
+            batching = false; BatchFlush();
             // 테두리: 맵 1~3은 울타리, 맵 4~5는 말뚝과 밧줄
-            var ps = Contour(.4f, VM > 2 ? 1.6f : 2);
+            var ps = MD.drop.y > 0 ? new List<Vector2>() : Contour(.4f, VM > 2 ? 1.6f : 2); // 낭떠러지 맵의 밧줄은 MoreScenery에서
             for (int i = 0; i < ps.Count; i++)
             {
                 var v = ps[i]; var w = ps[(i + 1) % ps.Count]; float h = outH(v.x, v.y);
-                if ((w - v).magnitude > 4) continue;
+                if ((w - v).magnitude > 4 || MI == 14 && Maps.DenD(v.x, v.y) < 2.7f || MI == 7 && InCave(v.x * .97f + Maps.CAVE.x * .03f, v.y * .97f + Maps.CAVE.y * .03f)) continue; // 동굴 안은 바위벽이라 울타리가 없다
                 if (VM < 3)
                 {
                     put("cyl", M(T(v.x, h, v.y), Sc(.085f, .72f, .085f)), "#a87c55"); put("low", M(T(v.x, h + .74f, v.y), Sc(.13f, .08f, .13f)), SN);
@@ -402,8 +491,8 @@ namespace SnowKick
                 }
                 else if (i % 2 == 0)
                 {
-                    put("cyl", M(T(v.x, h, v.y), Sc(.06f, .95f, .06f)), VM == 4 ? "#8fa6c4" : "#8b6a4c"); put("low", M(T(v.x, h + .97f, v.y), Sc(.1f, .07f, .1f)), VM == 4 ? "#9fe8ff" : SN);
-                    var w2 = ps[(i + 2) % ps.Count]; if ((w2 - v).magnitude < 6) Rail(v, w2, .75f, .035f, .035f, "#c9a878");
+                    if (!Stake(v.x, h, v.y, 1.05f, i)) { put("cyl", M(T(v.x, h, v.y), Sc(.06f, .95f, .06f)), VM == 4 ? "#8fa6c4" : "#8b6a4c"); put("low", M(T(v.x, h + .97f, v.y), Sc(.1f, .07f, .1f)), VM == 4 ? "#9fe8ff" : SN); }
+                    var w2 = ps[(i + 2) % ps.Count]; if ((w2 - v).magnitude < 6) Rail(v, w2, .68f, .035f, .035f, "#c9a878");
                 }
                 else if (VM == 4 && i % 3 == 1) Ice(v.x, v.y, .45f); else Rock(v.x, v.y, .42f + R1() * .25f);
             }
@@ -435,6 +524,7 @@ namespace SnowKick
                 foreach (var p in new[] { new Vector2(-24, -12), new Vector2(25, -24), new Vector2(-22, -36), new Vector2(22, -42) }) { Ice(p.x, p.y, 3.4f); Ice(p.x + 1.4f, p.y + .8f, 2.2f); }
                 foreach (var q in new[] { -14.5f, -24f, -33.5f }) foreach (var e in new[] { -1f, 1f }) { float x = 0; int guard = 0; while (sd(x, q) < -1 && guard++ < 200) x += e * .2f; Post(x, q); }
             }
+            MoreScenery(); BatchFlush();
             bk.Make("풍경", mapRoot);
         }
 
@@ -635,10 +725,21 @@ namespace SnowKick
         {
             if (o.s != 0) { if (o.tr) { Destroy(o.tr.gameObject); o.tr = null; } return; }
             if (!o.tr) return;
-            o.tr.SetParent(mapRoot, false);
+            o.tr.SetParent(mapRoot, false); o.sn = -1;
             o.tr.localPosition = new Vector3(o.x, outH(o.x, o.z), o.z); o.tr.localRotation = Quaternion.Euler(0, o.a * Mathf.Rad2Deg, 0); o.tr.localScale = Vector3.one * o.k;
         }
-        bool Free(float x, float z, float r) => sd(x, z) < -r && Hyp(x, z) > B.CAMP + r + 1;
+        bool Free(float x, float z, float r)
+        {
+            if (sd(x, z) >= -r || Hyp(x, z) <= B.CAMP + r + 1) return false;
+            if (MD.avoid != null && MD.avoid(x, z)) return false;
+            if (MD.drop.y > 0 || MI == 7) { if (Narrow(x, z) || sd(x, z) > -r - .25f) return false; }
+            if (MD.cliff)
+            {
+                if (Steep(x, z) || Steep(x + r, z) || Steep(x - r, z) || Steep(x, z + r) || Steep(x, z - r)) return false;
+                foreach (var l in MD.lad) if (Hyp(x - l.x, z - l.y) < 2.6f) return false;
+            }
+            return true;
+        }
 
         void BuildObjects()
         {
@@ -718,7 +819,7 @@ namespace SnowKick
         public void RefreshVillage()
         {
             if (worldRoot == null) return;
-            if (villageRoot) Destroy(villageRoot.gameObject);
+            DestroyBaked(villageRoot);
             var keep = bk; bk = new Baker(); long sv = seed; seed = 5;
             villageBlock.Clear();
             float dx0 = B.DECO.x, dz0 = B.DECO.y, h = outH(dx0, dz0), K = B.DECOK;

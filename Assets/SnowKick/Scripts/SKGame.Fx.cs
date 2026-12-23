@@ -8,10 +8,10 @@ namespace SnowKick
     {
         // ───────── 효과 ─────────
         readonly List<ParticleSystem> fxs = new List<ParticleSystem>();
-        public int[] PSnow, PParty, PGold, PFire, PGreen;
+        public int[] PSnow, PParty, PGold, PFire, PGreen, PIce;
         ParticleSystem snowfall;
 
-        ParticleSystem MakePs(string name, Color c, float grav, string mesh = "low", int max = 3000)
+        ParticleSystem MakePs(string name, Color c, float grav, string mesh = "tiny", int max = 3000)
         {
             var go = new GameObject("효과 " + name);
             var ps = go.AddComponent<ParticleSystem>();
@@ -35,8 +35,9 @@ namespace SnowKick
             PParty = new[] { AddPs("금", "#ffc83a", .9f), AddPs("빨강", "#f2667a", .9f), AddPs("파랑", "#6cc6f2", .9f), AddPs("초록", "#8de07a", .9f) };
             PGold = new[] { AddPs("코인", "#ffcf45", 1.2f) };
             PFire = new[] { AddPs("불티", "#ffa13a", -.15f) };
+            PIce = new[] { AddPs("얼음 조각", "#a5dcf7", 1.3f) };
             PGreen = new[] { AddPs("반짝", "#fff1a8", 0) };
-            snowfall = MakePs("내리는 눈", Pal.H("#ffffff"), 0, "tiny", 4000);
+            snowfall = MakePs("내리는 눈", Pal.H("#ffffff"), 0, "oct", 4000);
             var sm = snowfall.main; sm.loop = true; sm.startLifetime = 4.5f; sm.startSize = new ParticleSystem.MinMaxCurve(.03f, .07f);
             var sh = snowfall.shape; sh.enabled = true; sh.shapeType = ParticleSystemShapeType.Box; sh.scale = new Vector3(40, 1, 40);
             var vel = snowfall.velocityOverLifetime; vel.enabled = true; vel.space = ParticleSystemSimulationSpace.World;
@@ -93,7 +94,7 @@ namespace SnowKick
         {
             if (!snowfall) return;
             snowfall.transform.position = J2U(ta) + Vector3.up * 9;
-            var em = snowfall.emission; em.rateOverTime = cine != null ? 0 : S.wx == 3 ? 520 : S.wx == 2 ? 160 : 0;
+            var em = snowfall.emission; em.rateOverTime = cine != null ? 0 : (S.wx == 3 ? 520 : S.wx == 2 ? 160 : 0) * (Mob ? .5f : 1);
         }
 
         // ───────── 소리 ─────────
@@ -132,6 +133,7 @@ namespace SnowKick
             clips["tick"] = Clip("tick", .18f, t => Tone(t, 520, 0, .16f, .3f));
             clips["stick"] = Clip("stick", .2f, t => Tone(t, 392, 0, .16f, .45f) + LowNoise(.7f) * .3f * Env(t, .002f, .05f));
             clips["cling"] = Clip("cling", .15f, t => Tone(t, 1400, 0, .14f, .2f));
+            clips["bell"] = Clip("bell", 2.2f, t => Tone(t, 659, 0, 2.1f, .34f, false) + Tone(t, 1318, 0, 1.5f, .2f, false) + Tone(t, 1977, 0, .9f, .12f, false) + Tone(t, 330, 0, 2.1f, .16f, false));
             clips["bonk"] = Clip("bonk", .3f, t => Tone(t, 150, 0, .2f, .7f, false) + Tone(t, 92, .02f, .25f, .6f, false) + LowNoise(.2f) * .6f * Env(t, .005f, .16f));
             clips["wind"] = Clip("wind", 3.5f, t => LowNoise(.08f) * .9f * Mathf.Sin(Mathf.PI * t / 3.5f));
             rollSrc = gameObject.AddComponent<AudioSource>(); rollSrc.clip = Clip("roll", 2, t => LowNoise(.12f) * .8f); rollSrc.loop = true; rollSrc.volume = 0; rollSrc.Play();

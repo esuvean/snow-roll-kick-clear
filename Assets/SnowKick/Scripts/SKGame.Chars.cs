@@ -78,8 +78,8 @@ namespace SnowKick
             for (int k = 0; k < 2; k++)
             {
                 float s = k == 0 ? -1 : 1, a = s < 0 ? sw : -sw, f = s > 0 ? kk * 1.75f : 0;
-                hLeg[k].localRotation = Quaternion.Euler((-(a + f) - fall * 1.1f - (roll ? .25f : 0)) * Mathf.Rad2Deg, 0, 0) * Quaternion.Euler(0, 0, fall * .3f * s * Mathf.Rad2Deg);
-                float up = roll ? -1.45f : (s < 0 ? -sw : sw) * .9f - kk * s * .9f - fall * 1.6f;
+                hLeg[k].localRotation = Quaternion.Euler((-(a + f) - fall * 1.1f - (roll ? .25f : 0) - (P.sit ? 1.35f : 0)) * Mathf.Rad2Deg, 0, 0) * Quaternion.Euler(0, 0, fall * .3f * s * Mathf.Rad2Deg);
+                float up = roll ? -1.45f : (s < 0 ? -sw : sw) * .9f - kk * s * .9f - fall * 1.6f - (P.sit ? .75f : 0);
                 hArm[k].localRotation = Quaternion.Euler(0, 0, s * (roll ? .02f : .28f + kk * .7f + fall * .9f) * Mathf.Rad2Deg) * Quaternion.Euler(up * Mathf.Rad2Deg, 0, 0);
             }
             hBody.localRotation = Quaternion.Euler(lean * .5f * Mathf.Rad2Deg, 0, 0);
@@ -90,7 +90,7 @@ namespace SnowKick
         }
 
         // ───────── 눈사람 친구 ─────────
-        public class EggS { public float y, vy, spin, ph, tx, tz, find, sayT, warn, fx, fz, safe, idle; public bool hasT; public string say = ""; }
+        public class EggS { public float y, vy, spin, ph, tx, tz, wx, wz, nx, nz, lost, jam, find, sayT, warn, fx, fz, safe, idle; public bool hasT; public string say = ""; }
         public EggS EG = new EggS();
         public void EggSay(string t, float sec = 2.6f) { EG.say = t; EG.sayT = sec; }
         bool NoMan => !S.egg.has && MI > 0;
@@ -195,10 +195,50 @@ namespace SnowKick
             EggSay(new[] { "으아아, 내 머리!!", "나 말고 눈덩이를 차야지!", "머리야, 어디 가!" }[Random.Range(0, 3)], 3);
             Toast("앗, 눈사람까지 차 버렸어요! 머리를 굴려서 다시 붙여 줘요", 4); Snd("fall");
         }
+        // ── 눈사람 친구 길찾기: 0.5m 칸으로 가까운 부드러운 눈까지 걸어갈 길을 찾는다 ──
+        const int EM = N / 2; readonly byte[] egOk = new byte[EM * EM]; readonly int[] egPrev = new int[EM * EM], egQ = new int[EM * EM];
+        float EgX(int c) => (c % EM + .5f) * B.cell * 2 - B.W / 2; float EgZ(int c) => (c / EM + .5f) * B.cell * 2 - B.W / 2 + MD.wz;
+        int EgAt(float x, float z) => Mathf.Clamp(ciz(z) / 2, 0, EM - 1) * EM + Mathf.Clamp(ci(x) / 2, 0, EM - 1);
+        void MarkEgg() { for (int c = 0; c < EM * EM; c++) { float x = EgX(c), z = EgZ(c); egOk[c] = (byte)(sd(x, z) < -.3f && Hyp(x, z) > B.CAMP + .5f && !Steep(x, z) ? 1 : 0); } }
+        void EggPath()
+        {
+            var e = S.egg; EG.hasT = false; int s = EgAt(e.x, e.z);
+            if (egOk[s] == 0)
+            {
+                float bd = 9; int bs = -1; for (int j = -5; j <= 5; j++) for (int i = -5; i <= 5; i++) { int a = s % EM + i, b = s / EM + j; if (a < 0 || b < 0 || a >= EM || b >= EM) continue; int c = b * EM + a; float d = Hyp(EgX(c) - e.x, EgZ(c) - e.z) + Mathf.Abs(outH(EgX(c), EgZ(c)) - outH(e.x, e.z)) * 3; if (egOk[c] == 1 && d < bd) { bd = d; bs = c; } }
+                if (bs < 0) { EggHopToMe(); return; } s = bs;
+            }
+            for (int i = 0; i < egPrev.Length; i++) egPrev[i] = -2;
+            int me = EgAt(P.x, P.z), head = 0, tail = 0, hit = -1, near = -1; float nb = 1e9f; egQ[tail++] = s; egPrev[s] = -1;
+            while (head < tail)
+            {
+                int c = egQ[head++], ci0 = c % EM, cj = c / EM, q = cj * 2 * N + ci0 * 2;
+                bool sn(int k) => snow[k] == 1 && hard[k] == 0;
+                if (sn(q) || sn(q + 1) || sn(q + N) || sn(q + N + 1)) { hit = c; break; }
+                float dp = Hyp(EgX(c) - P.x, EgZ(c) - P.z); if (dp < nb) { nb = dp; near = c; }
+                for (int k = 0; k < 4; k++)
+                {
+                    int a = ci0 + (k == 0 ? 1 : k == 1 ? -1 : 0), b = cj + (k == 2 ? 1 : k == 3 ? -1 : 0); if (a < 0 || b < 0 || a >= EM || b >= EM) continue;
+                    int m = b * EM + a; if (egPrev[m] != -2 || egOk[m] == 0) continue; egPrev[m] = c; egQ[tail++] = m;
+                }
+            }
+            if (hit < 0 && nb > 3 && !inCamp && P.fall <= 0 && !climb.on) { EG.lost += .7f; if (EG.lost > 6) { EggHopToMe(); return; } } else EG.lost = 0; // 걸어서 못 오는 곳이면 폴짝 뛰어온다
+            int g = hit >= 0 ? hit : near; if (g < 0) return; EG.hasT = hit >= 0; EG.tx = EgX(g); EG.tz = EgZ(g);
+            int n = 0; for (int c = g; c >= 0; c = egPrev[c]) n++;
+            int w = g, w1 = g; for (int c = g, k = n - 1; c >= 0; c = egPrev[c], k--) { if (k == Mathf.Min(3, n - 1)) w = c; if (k == Mathf.Min(1, n - 1)) w1 = c; }
+            EG.wx = EgX(w); EG.wz = EgZ(w); EG.nx = EgX(w1); EG.nz = EgZ(w1);
+        }
+        void EggHopToMe()
+        {
+            EG.lost = 0; if (inCamp || climb.on) return; var e = S.egg;
+            for (int k = 0; k < 12; k++) { float a = P.a + Mathf.PI + k * .52f, x = P.x + Mathf.Sin(a) * 1.8f, z = P.z + Mathf.Cos(a) * 1.8f; if (egOk[EgAt(x, z)] == 0 || Mathf.Abs(outH(x, z) - outH(P.x, P.z)) > .4f) continue; Puff(e.x, .4f, e.z, 14, PSnow, 1.5f, 2, .05f, .7f); e.x = x; e.z = z; EG.y = .01f; EG.vy = 5; EG.fx = EG.fz = 0; EggSay("나도 같이 가!", 2.5f); return; }
+        }
+
         void EggStep(float dt)
         {
-            foreach (var b in balls.ToArray())
+            for (int bi = 0; bi < balls.Count; bi++)
             {
+                var b = balls[bi];
                 if (b.vx == 0 && b.vz == 0) continue;
                 float v = Hyp(b.vx, b.vz);
                 if (v < .3f || b == ball && P.rolling) { b.vx = b.vz = 0; continue; }
@@ -225,22 +265,16 @@ namespace SnowKick
             EG.find -= dt;
             if (EG.find <= 0)
             {
-                EG.find = .7f; float bd = 1e9f; EG.hasT = false;
-                for (int q = 0; q < N * N; q += 2)
-                {
-                    if (snow[q] == 0 || hard[q] > 0) continue;
-                    float x = cx(q % N), z = cz(q / N), D2 = Hyp(x - e.x, z - e.z);
-                    float d = D2 * (1.5f - ((x - e.x) * Mathf.Sin(e.a) + (z - e.z) * Mathf.Cos(e.a)) / Mathf.Max(D2, 1e-4f) * .7f) + Hyp(x - P.x, z - P.z) * .04f;
-                    if (d < bd) { bd = d; EG.tx = x; EG.tz = z; EG.hasT = true; }
-                }
+                EG.find = .7f; EggPath();
                 if (Rnd < .03f) EggSay(new[] { "영차, 영차!", "같이 치우니까 좋다!", "잔뜩 붙었네!", "나 녹는 거 아니지?" }[Random.Range(0, 4)]);
             }
-            float gx2 = EG.tx, gz2 = EG.tz;
-            if (!EG.hasT) { if (Hyp(P.x - e.x, P.z - e.z) < 1.8f) return; gx2 = P.x; gz2 = P.z; }
-            float dx = gx2 - e.x, dz = gz2 - e.z, dd = Mathf.Max(1e-4f, Hyp(dx, dz)); dx /= dd; dz /= dd;
-            float R = Mathf.Max(1e-4f, Hyp(e.x, e.z));
-            if (dd > 2.2f && R < B.CAMP + 1.1f && -(dx * e.x + dz * e.z) / R > .25f) { float tx = -e.z / R, tz = e.x / R, gg = dx * tx + dz * tz >= 0 ? 1 : -1; dx = tx * gg + e.x / R * .2f; dz = tz * gg + e.z / R * .2f; }
+            // 길을 따라 걷는다 (울타리, 낭떠러지, 광장을 지나가지 않게)
+            float dd = Hyp(EG.tx - e.x, EG.tz - e.z);
+            if (!EG.hasT && Hyp(P.x - e.x, P.z - e.z) < 2.2f) return;
+            float dx = EG.wx - e.x, dz = EG.wz - e.z, wd = Mathf.Max(.02f, Hyp(dx, dz)); dx /= wd; dz /= wd; float ex0 = e.x, ez0 = e.z;
             EG.ph += dt * 6.5f; float vv = Mathf.Abs(Mathf.Sin(EG.ph)) * 1.6f; e.x += dx * vv * dt; e.z += dz * vv * dt;
+            bool wall = sd(e.x, e.z) > -.15f && sd(e.x, e.z) > sd(ex0, ez0) || MD.cliff && Steep(e.x, e.z) && !Steep(ex0, ez0);
+            if (!wall) EG.jam = Mathf.Max(0, EG.jam - dt * .5f); else if (EG.jam < .8f) { EG.jam += dt; e.x = ex0; e.z = ez0; EG.wx = EG.nx; EG.wz = EG.nz; } // 모퉁이에 걸리면 바로 옆 칸으로, 그래도 걸리면 비집고 지나간다
             float r2 = Hyp(e.x, e.z); if (r2 < B.CAMP + .45f) { e.x *= (B.CAMP + .45f) / r2; e.z *= (B.CAMP + .45f) / r2; }
             float ta = Mathf.Atan2(dx, dz) - e.a; e.a += Mathf.Atan2(Mathf.Sin(ta), Mathf.Cos(ta)) * Mathf.Min(1, dt * 5);
             int n = ClearAt(e.x, e.z, .45f, 0) + (EG.hasT && dd < 1 ? ClearAt(EG.tx, EG.tz, .2f, 0) : 0) + (EG.idle > 8 && EG.hasT ? ClearAt(EG.tx, EG.tz, .3f, 0) : 0);

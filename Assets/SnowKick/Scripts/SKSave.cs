@@ -33,7 +33,7 @@ namespace SnowKick
         public bool[] dexDone = new bool[6];
         public EggSave egg = new EggSave();
         public MapStore[] store = new MapStore[20];
-        public string swept = "";
+        public string swept = "", chest = ""; // chest = 맵 15에서 연 보물상자
         public bool[] seen60 = new bool[20];
 
         public SaveState() { for (int i = 0; i < store.Length; i++) store[i] = new MapStore(); }

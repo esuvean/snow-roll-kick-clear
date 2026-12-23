@@ -76,7 +76,7 @@ namespace SnowKick
         static Geo()
         {
             G["ball"] = Sphere(32, 20); G["sph"] = Sphere(16, 10); G["low"] = Sphere(9, 6); G["mid"] = Sphere(12, 8); G["rnd"] = Sphere(14, 9);
-            G["dome"] = Dome(16, 6); G["cyl2"] = Cyl(1, 20); G["tiny"] = Sphere(6, 4); G["cyl"] = Cyl(1, 12); G["cone"] = Cyl(0, 10); G["tap"] = Cyl(.72f, 12); G["box"] = Box();
+            G["dome"] = Dome(16, 6); G["cyl2"] = Cyl(1, 20); G["tiny"] = Sphere(6, 4); G["oct"] = Sphere(4, 2); G["cyl"] = Cyl(1, 12); G["cone"] = Cyl(0, 10); G["tap"] = Cyl(.72f, 12); G["box"] = Box();
         }
 
         static readonly Dictionary<string, Mesh> single = new Dictionary<string, Mesh>();
@@ -108,9 +108,15 @@ namespace SnowKick
             {
                 if (baseMat == null)
                 {
-                    var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    baseMat = new Material(go.GetComponent<MeshRenderer>().sharedMaterial);
-                    Object.Destroy(go);
+                    // 웹·휴대폰 빌드에서는 기본 상자의 재질이 빠질 수 있어서, 만들어 둔 재질을 먼저 쓴다
+                    var keep = Resources.Load<Material>("SnowKickKeep/grass");
+                    if (keep != null) { baseMat = new Material(keep); baseMat.enableInstancing = false; }
+                    else
+                    {
+                        var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        baseMat = new Material(go.GetComponent<MeshRenderer>().sharedMaterial);
+                        Object.Destroy(go);
+                    }
                     if (baseMat.HasProperty("_Smoothness")) baseMat.SetFloat("_Smoothness", .12f);
                 }
                 return baseMat;
@@ -131,6 +137,7 @@ namespace SnowKick
     /// 여러 도형을 색깔별로 모아 메시 하나로 만든다
     public class Baker
     {
+        public const string TAG = "bake:"; // 코드로 만든 메시 표시 (나중에 지울 때 찾는다)
         readonly List<Vector3> v = new List<Vector3>(), n = new List<Vector3>();
         readonly List<Color> order = new List<Color>();
         readonly Dictionary<Color, List<int>> sub = new Dictionary<Color, List<int>>();
@@ -171,7 +178,7 @@ namespace SnowKick
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             if (v.Count == 0) return go;
-            var me = Build(out var mats);
+            var me = Build(out var mats); me.name = TAG + name;
             go.AddComponent<MeshFilter>().sharedMesh = me;
             var r = go.AddComponent<MeshRenderer>(); r.sharedMaterials = mats;
             r.shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;

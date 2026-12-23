@@ -148,8 +148,14 @@ namespace SnowKick
         public Func<float, float, float> sd, h;
         public Color gr1, gr2; public Color sn = Color.white;
         public bool peak; public int vb;
+        public bool cliff;            // 층이 있는 맵 (낭떠러지는 사다리나 완만한 비탈로만 오르내림)
+        public Vector3[] lad;         // 사다리 (x, z, 방향: 0 = 위아래로, 1 = 양옆으로)
+        public Vector2 drop;          // 맵 밖이 낭떠러지일 때 (비탈 너비, 깊이)
         public Dictionary<string, Vector2> list;  // 붙일 물건 [개수, 크기]
         public bool ready = true;
+        public bool down;             // 내리막에서 조금 빨라지는 맵 (맵 12부터)
+        public Func<float, float, bool> noPlay; // 눈이 안 쌓이는 자리 (낚시 구멍, 썰매, 종 둘레)
+        public Func<float, float, bool> avoid;  // 물건을 두지 않을 자리
     }
 
     public static class Maps
@@ -177,6 +183,7 @@ namespace SnowKick
 
         static readonly float[,] PASS = { {10,22,5.4f},{-4,20.5f,5.4f},{-20,17,5.6f},{-22,4,5.4f},{-11,0,5.8f},{0,0,9.5f},{12,-1,5.8f},{22,-6,5.4f},{20,-18,5.6f},{6,-21,5.4f},{-11,-20,6.4f} };
         static readonly float[,] PEAK = { {0,0,12},{5,-12,13},{-5,-22,12.5f},{4,-32,11.5f},{0,-41,10} };
+        static readonly float[] STEP5 = { -8.5f, -17.5f, -26.5f, -34f }; // 맵 5 계단 높이 (매번 새로 만들지 않게)
         public static readonly Vector2 TOP = new Vector2(0, -44.5f);
 
         static Dictionary<string, Vector2> L(params object[] a)
@@ -187,7 +194,7 @@ namespace SnowKick
         }
 
         public static readonly List<MapDef> MP = new List<MapDef>();
-        static readonly string[] LATER = { "사다리 언덕","흔들다리 골짜기","수정 고드름 동굴","얼음 폭포","눈보라 능선","별빛 산 정상","산사태 비탈","얼어붙은 호수","썰매 내리막","북극곰 골짜기","온천 계곡","자작나무 숲","산기슭 목장","기찻길 마을 어귀","포근한 겨울마을" };
+        static readonly string[] LATER = { "온천 계곡","자작나무 숲","산기슭 목장","기찻길 마을 어귀","포근한 겨울마을" };
 
         static Maps()
         {
@@ -209,13 +216,141 @@ namespace SnowKick
                 list = L("tree",8,.7f,"sign",2,1,"ice",12,.8f,"mini",6,1,"stump",6,.9f,"gift",8,1,"shovel",8,1,"drift",14,1,"glv",12,1,"candy",10,1,"cone",16,1,"acorn",10,1) });
             MP.Add(new MapDef { n = "오로라 설산", d = "산 아래에서 정상까지 올라가요", cm = 9, rare = 1.8f, wz = -19.5f, mz = .92f, vd = 100, mile = new[] { 250, 400, 550, 1300 }, iceR = .45f, iceL = 4, wind = .9f, peak = true,
                 sd = (x, z) => road(x, z, PEAK),
-                h = (x, z) => { float a = 0; foreach (var q in new[] { -8.5f, -17.5f, -26.5f, -34f }) a += 2.7f * smooth(0, 7.5f, q - z); return a; },
+                h = (x, z) => { float a = 0; foreach (var q in STEP5) a += 2.7f * smooth(0, 7.5f, q - z); return a; },
                 gr1 = new Color(.22f, .25f, .31f), gr2 = new Color(.36f, .41f, .48f), sn = new Color(.96f, .95f, 1.02f), vb = 4,
                 list = L("bloom",9,.8f,"ice",14,.9f,"mini",9,1,"gift",10,1,"drift",14,1,"star",26,1,"orn",14,1,"candy",8,1,"cone",10,1) });
+            BuildSixToTen(); BuildElevenToFifteen();
             for (int i = 0; i < LATER.Length; i++)
                 MP.Add(new MapDef { n = LATER[i], d = "다음 업데이트에서 열려요", ready = false, mile = new[] { 0, 0, 0, 0 }, sd = (x, z) => rbox(x, z, 18, 18, 8), h = (x, z) => 0, cm = 10, rare = 1.9f, vb = 1 });
         }
-        public static int ReadyCount { get { int n = 0; foreach (var m in MP) if (m.ready) n++; return n; } }
+        static int ready = -1;
+        public static int ReadyCount { get { if (ready < 0) { ready = 0; foreach (var m in MP) if (m.ready) ready++; } return ready; } }
+
+        // ───────── 맵 6~10 ─────────
+        static float St(float v, float w = .3f) => smooth(-w, w, v);                                        // 층이 올라가는 곳 (w가 작으면 낭떠러지)
+        static float Rw(float x, float c, float k = 1.3f) => .3f + 3.2f * smooth(k + 1.3f, k, Mathf.Abs(x - c)); // x = c 근처만 완만한 비탈
+        static float Smin(float a, float b, float k) { float h = Mathf.Clamp01(.5f + .5f * (b - a) / k); return b + (a - b) * h - k * h * (1 - h); }
+        /// road와 같지만 이어지는 곳이 둥글다
+        static float RoadS(float x, float z, float[,] p, float k)
+        {
+            float d = 1e9f;
+            for (int i = 1; i < p.GetLength(0); i++)
+            {
+                float ax = p[i - 1, 0], az = p[i - 1, 1], ra = p[i - 1, 2], bx = p[i, 0], bz = p[i, 1], rb = p[i, 2], dx = bx - ax, dz = bz - az;
+                float t = Mathf.Clamp01(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz));
+                d = Smin(d, Hyp(x - ax - dx * t, z - az - dz * t) - Mathf.Lerp(ra, rb, t), k);
+            }
+            return d;
+        }
+        static int[] ML(int t) => new[] { Mathf.RoundToInt(t * .12f), Mathf.RoundToInt(t * .16f), Mathf.RoundToInt(t * .24f), Mathf.RoundToInt(t * .48f) };
+        static readonly float[,] RIDGE = { { 0, 0, 7.5f }, { 11, -5, 4.6f }, { 19, -14, 4.4f }, { 12, -23, 4.4f }, { 0, -27, 4.6f }, { -12, -23, 4.4f }, { -19, -14, 4.4f }, { -11, -5, 4.6f }, { 0, 0, 7.5f } };
+        public static readonly Vector3 CAVE = new Vector3(-13, -27, 10);          // 동굴 가운데와 반지름
+        public const float BRX = 9, BRZ0 = -18.6f, BRZ1 = -6.4f;                  // 흔들다리: x = ±9, z 범위
+        public static bool OnBridge(float x, float z) => Mathf.Abs(Mathf.Abs(x) - BRX) < 1.6f && z < BRZ1 && z > BRZ0;
+
+        static void BuildSixToTen()
+        {
+            MP.Add(new MapDef { n = "사다리 언덕", d = "사다리와 왼쪽 비탈로 층을 오르내려요", cm = 10, rare = 1.85f, wz = -6, mz = 1.22f, vd = 96, mile = ML(3500), iceR = .25f, iceL = 2,
+                sd = (x, z) => rbox(x, z + 6, 23, 23, 10),
+                h = (x, z) => 1.8f * (St(-z - 8, Rw(x, -15)) + St(-z - 18)) + 1.8f * St(x - 13) * (1 - St(-z - 8)),
+                cliff = true, lad = new[] { new Vector3(-4, -8, 0), new Vector3(11, -8, 0), new Vector3(-13, -18, 0), new Vector3(4, -18, 0), new Vector3(13, 5, 1) },
+                gr1 = new Color(.19f, .33f, .10f), gr2 = new Color(.37f, .46f, .16f), sn = new Color(.97f, .98f, 1), vb = 2,
+                list = L("tree",5,.8f,"bush",6,.8f,"mini",5,1,"stump",5,.9f,"gift",6,1,"drift",12,1,"orn",10,1,"candy",10,1,"cone",16,1,"acorn",14,1) });
+            MP.Add(new MapDef { n = "흔들다리 골짜기", d = "낭떠러지 위 출렁다리 두 개를 건너요", cm = 11, rare = 1.9f, wz = -7, mz = 1.3f, vd = 96, mile = ML(5000), iceR = .25f, iceL = 2, wind = .7f,
+                sd = (x, z) => Mathf.Min(rbox(x, z - 4, 20, 11, 5), Mathf.Min(rbox(x, z + 24, 20, 6, 4), rbox(Mathf.Abs(x) - BRX, z + 12.5f, 1.25f, 6.6f, .2f))),
+                h = (x, z) => OnBridge(x, z) ? -.6f * Mathf.Sin(Mathf.PI * (z - BRZ0) / (BRZ1 - BRZ0)) : 0,
+                drop = new Vector2(1.2f, 15), gr1 = new Color(.30f, .28f, .20f), gr2 = new Color(.42f, .40f, .28f), sn = new Color(.95f, .98f, 1), vb = 3,
+                list = L("sign",2,1,"mini",4,1,"gift",6,1,"drift",10,1,"glv",10,1,"candy",10,1,"cone",18,1,"acorn",14,1,"duck",6,1) });
+            MP.Add(new MapDef { n = "수정 고드름 동굴", d = "어두운 동굴에서 가만히 서면 천장이 보여요", cm = 12, rare = 1.95f, wz = -8, mz = 1.28f, vd = 96, mile = ML(6500), iceR = .26f, iceL = 2,
+                sd = (x, z) => Mathf.Min(rbox(x, z - 4, 18, 11, 6), Mathf.Min(Hyp(x - CAVE.x, z - CAVE.y) - CAVE.z, rbox(x - CAVE.x, z + 12, 2, 5.8f, .3f))),
+                h = (x, z) => 0, gr1 = new Color(.17f, .20f, .33f), gr2 = new Color(.30f, .30f, .46f), sn = new Color(.94f, .94f, 1.06f), vb = 4,
+                list = L("ice",16,.8f,"star",18,1,"orn",12,1,"mini",4,1,"gift",6,1,"drift",8,1,"cone",12,1) });
+            MP.Add(new MapDef { n = "얼음 폭포", d = "맨 위에 가만히 서면 높은 폭포가 보여요", cm = 13, rare = 2, wz = -5, mz = 1.25f, vd = 96, mile = ML(8000), iceR = .5f, iceL = 3,
+                sd = (x, z) => rbox(x, z + 5, 22, 21, 9), h = (x, z) => 1.6f * St(-z - 6, Rw(x, 12)) + 1.6f * St(-z - 15, Rw(x, -10)),
+                cliff = true, lad = new[] { new Vector3(-6, -6, 0), new Vector3(2, -15, 0), new Vector3(14, -15, 0) },
+                gr1 = new Color(.27f, .36f, .42f), gr2 = new Color(.40f, .50f, .56f), sn = new Color(.95f, .99f, 1.02f), vb = 4,
+                list = L("ice",20,.9f,"rock",8,.7f,"mini",6,1,"gift",8,1,"shovel",6,1,"drift",12,1,"glv",10,1,"candy",10,1) });
+            MP.Add(new MapDef { n = "눈보라 능선", d = "양쪽이 낭떠러지! 돌풍이 눈덩이를 밀어요", cm = 14, rare = 2.05f, wz = -12, mz = 1.2f, vd = 96, mile = ML(10000), iceR = .35f, iceL = 3, wind = 1.4f,
+                sd = (x, z) => RoadS(x, z, RIDGE, 2), h = (x, z) => flat(x, z) * Mathf.Max(0, -z) * .09f,
+                drop = new Vector2(5, 10), gr1 = new Color(.25f, .22f, .18f), gr2 = new Color(.38f, .35f, .30f), sn = new Color(.94f, .97f, 1), vb = 3,
+                list = L("rock",10,.6f,"sign",3,1,"gift",8,1,"shovel",8,1,"drift",14,1,"glv",12,1,"cone",14,1,"star",10,1) });
+        }
+
+        // ───────── 맵 11~15 (정상에 올랐다가 산 반대편으로 내려간다) ─────────
+        public static readonly Vector2 WISH = new Vector2(3.4f, -19.2f);          // 맵 11 소원 종
+        public static readonly Vector3 LAKE = new Vector3(0, -14, 9);             // 맵 13 얼음판 가운데와 반지름
+        public static readonly Vector2 HOLE = new Vector2(5, -11), SEAT = new Vector2(3.75f, -10.45f), FISHC = new Vector2(4.5f, -10.8f); // 낚시 구멍, 의자, 둘의 가운데
+        public static readonly Vector2[] DEN = { new Vector2(-20.6f, -14), new Vector2(20.6f, -9), new Vector2(3, -24.7f) }; // 맵 15 곰 굴 (입구는 +z 쪽)
+        static readonly Vector2[] SLW = { new Vector2(-4.5f, -36.5f), new Vector2(-2, -32.5f), new Vector2(8, -25), new Vector2(-6, -17), new Vector2(8, -9.5f), new Vector2(0, 0) };
+        static readonly float[,] SLROAD = { { 0, 0, 8.6f }, { 8, -9.5f, 7.6f }, { -6, -17, 7.6f }, { 8, -25, 7.6f }, { -3, -33, 7.6f } };
+        /// 울타리를 두를 때 쓰는, 모서리가 둥근 썰매길 모양
+        public static float SlSoft(float x, float z) => RoadS(x, z, SLROAD, 1.6f);
+        static List<Vector3> slp; static float slEnd;
+        /// 썰매길 점들 (x, z, 출발점에서 잰 거리)
+        static List<Vector3> SlPath()
+        {
+            if (slp != null) return slp;
+            var L = new List<Vector3>(); float len = 0; int n = SLW.Length; Vector2 o = SLW[0];
+            for (int i = 0; i < n - 1; i++)
+            {
+                Vector2 p0 = SLW[Mathf.Max(0, i - 1)], p1 = SLW[i], p2 = SLW[i + 1], p3 = SLW[Mathf.Min(n - 1, i + 2)];
+                for (int k = 0; k < 20; k++)
+                {
+                    float t = k / 20f, t2 = t * t, t3 = t2 * t;
+                    var v = .5f * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (3 * p1 - p0 - 3 * p2 + p3) * t3);
+                    len += (v - o).magnitude; o = v; L.Add(new Vector3(v.x, v.y, len));
+                }
+            }
+            slEnd = len; foreach (var q in L) if (Hyp(q.x, q.y) < B.CAMP + 1.8f) { slEnd = q.z; break; }
+            return slp = L;
+        }
+        public static float SlEnd { get { SlPath(); return slEnd; } }
+        /// 출발점에서 s미터 내려온 자리와 가는 방향
+        public static void SlAt(float s, out Vector2 p, out Vector2 dir)
+        {
+            var L = SlPath(); int i = 1; while (i < L.Count - 1 && L[i].z < s) i++;
+            Vector3 a = L[i - 1], b = L[i]; float u = Mathf.Clamp01((s - a.z) / Mathf.Max(1e-4f, b.z - a.z));
+            p = new Vector2(Mathf.Lerp(a.x, b.x, u), Mathf.Lerp(a.y, b.y, u)); dir = new Vector2(b.x - a.x, b.y - a.y).normalized;
+        }
+        static Vector2 slHome; static bool slHomeOn;
+        public static Vector2 SlHome { get { if (!slHomeOn) { SlAt(1.4f, out slHome, out _); slHomeOn = true; } return slHome; } }
+        static bool NearSl(float x, float z, float r) { if (Hyp(x - SlHome.x, z - SlHome.y) < 3) return true; foreach (var q in SlPath()) if (Hyp(x - q.x, z - q.y) < r) return true; return false; }
+        /// 굴 뒤쪽은 울타리까지 바위로 막혀 있다 (뒤로 돌아가는 좁은 틈에 눈덩이가 끼지 않게)
+        static float DenW(float x, float z) => Mathf.Min(Hyp(Mathf.Max(0, DEN[0].x - x) > 0 ? 0 : x - DEN[0].x, z - DEN[0].y), Mathf.Min(Hyp(Mathf.Min(0, x - DEN[1].x), z - DEN[1].y), Hyp(x - DEN[2].x, Mathf.Max(0, z - DEN[2].y))));
+        public static float DenD(float x, float z) { float d = 1e9f; foreach (var q in DEN) d = Mathf.Min(d, Hyp(x - q.x, z - q.y)); return d; }
+
+        static void BuildElevenToFifteen()
+        {
+            MP.Add(new MapDef { n = "별빛 산 정상", d = "구름 위 꼭대기! 소원 종을 울려 보세요", cm = 15, rare = 2.1f, wz = -3, mz = 1.3f, vd = 96, mile = ML(12000), iceR = .45f, iceL = 4, wind = .5f,
+                sd = (x, z) => Hyp(x, z + 3) - 20 - Mathf.Sin(Mathf.Atan2(x, z + 3) * 5) * 1.2f,
+                h = (x, z) => 1.5f * St(-z - 7, Rw(x, 0)) + 1.5f * St(-z - 14, Rw(x, 7)),
+                cliff = true, lad = new[] { new Vector3(-9, -7, 0), new Vector3(9, -7, 0), new Vector3(-6, -14, 0) }, drop = new Vector2(3, 14),
+                noPlay = (x, z) => Hyp(x - WISH.x, z - WISH.y) < 1.25f, avoid = (x, z) => Hyp(x - WISH.x, z - WISH.y) < 3,
+                gr1 = new Color(.22f, .25f, .31f), gr2 = new Color(.36f, .41f, .48f), sn = new Color(.97f, .94f, 1.06f), vb = 4,
+                list = L("star",30,1,"ice",12,.9f,"bloom",6,.8f,"mini",8,1,"gift",10,1,"orn",14,1,"drift",10,1) });
+            MP.Add(new MapDef { n = "산사태 비탈", d = "산사태가 나면 눈이 다시 쌓여요", cm = 16, rare = 2.15f, wz = -6, mz = 1.2f, vd = 98, mile = ML(14000), iceR = .35f, iceL = 3, down = true,
+                sd = (x, z) => rbox(x, z + 6, 24, 22, 8), h = (x, z) => flat(x, z) * Mathf.Max(0, -z) * .08f + 1.6f * St(-z - 14, Rw(x, 0)),
+                cliff = true, lad = new[] { new Vector3(-14, -14, 0), new Vector3(13, -14, 0) },
+                gr1 = new Color(.27f, .27f, .19f), gr2 = new Color(.42f, .41f, .30f), sn = new Color(.96f, .98f, 1), vb = 3,
+                list = L("tree",6,.8f,"rock",8,.7f,"stump",8,.9f,"sled",3,1,"gift",8,1,"shovel",8,1,"drift",18,1,"cone",16,1,"acorn",12,1) });
+            MP.Add(new MapDef { n = "얼어붙은 호수", d = "미끄러운 얼음판! 의자에 앉아 낚시도 해요", cm = 17, rare = 2.2f, wz = -5, mz = 1.22f, vd = 98, mile = ML(16000), iceR = .3f, iceL = 3, down = true,
+                sd = (x, z) => rbox(x, z + 5, 23, 22, 10),
+                h = (x, z) => flat(x, z) * (hill(x, z, -18, -2, 2.4f, 4) + hill(x, z, 17, -20, 2.8f, 4.5f) + hill(x, z, -16, -24, 2, 4) + hill(x, z, 16, 6, 1.8f, 3.5f)) * smooth(LAKE.z - .5f, LAKE.z + 3, Hyp(x - LAKE.x, z - LAKE.y)),
+                noPlay = (x, z) => Hyp(x - FISHC.x, z - FISHC.y) < 1.7f, avoid = (x, z) => Hyp(x - FISHC.x, z - FISHC.y) < 3.2f,
+                gr1 = new Color(.20f, .31f, .17f), gr2 = new Color(.36f, .45f, .24f), sn = new Color(.94f, .99f, 1.03f), vb = 0,
+                list = L("ice",10,.8f,"sled",4,1,"bench",3,1,"sign",3,1,"mini",8,1,"duck",12,1,"gift",8,1,"drift",10,1,"glv",10,1,"candy",10,1) });
+            MP.Add(new MapDef { n = "썰매 내리막", d = "꼭대기에서 썰매를 타고 내려와요", cm = 18, rare = 2.25f, wz = -15, mz = 1.15f, vd = 98, mile = ML(18000), iceR = .35f, iceL = 3, down = true,
+                sd = (x, z) => RoadS(x, z, SLROAD, .01f), h = (x, z) => flat(x, z) * Mathf.Max(0, -z) * .13f + 1.2f * St(-z - 13, 2.5f) + 1.2f * St(-z - 24, 2.5f),
+                drop = new Vector2(6, 5), noPlay = (x, z) => Hyp(x - SlHome.x, z - SlHome.y) < 1.5f, avoid = (x, z) => NearSl(x, z, 1.5f),
+                gr1 = new Color(.25f, .24f, .18f), gr2 = new Color(.40f, .38f, .29f), sn = new Color(.96f, .98f, 1), vb = 3,
+                list = L("sled",6,1,"sign",5,1,"mini",6,1,"gift",8,1,"drift",12,1,"candy",14,1,"orn",12,1,"cone",12,1) });
+            MP.Add(new MapDef { n = "북극곰 골짜기", d = "낮에는 엄마 곰 조심! 밤에는 살금살금 보물 찾기", cm = 19, rare = 2.3f, wz = -6, mz = 1.24f, vd = 98, mile = ML(20000), iceR = .4f, iceL = 3, down = true,
+                sd = (x, z) => Mathf.Max(rbox(x, z + 6, 23, 21, 10), 2.2f - DenW(x, z)),
+                h = (x, z) => flat(x, z) * (hill(x, z, -11, 2, 2, 4) + hill(x, z, 9, -20, 2.4f, 4.5f) + hill(x, z, -6, -18, 1.8f, 3.5f) + hill(x, z, 12, 6, 1.6f, 3.5f)),
+                avoid = (x, z) => { foreach (var q in DEN) if (Hyp(x - q.x, z - q.y - 2.4f) < 3.2f) return true; return false; },
+                gr1 = new Color(.17f, .29f, .14f), gr2 = new Color(.32f, .41f, .19f), sn = new Color(.95f, .99f, 1), vb = 1,
+                list = L("rock",8,.7f,"tree",5,.8f,"stump",6,.9f,"gift",8,1,"shovel",6,1,"drift",12,1,"mush",20,1,"mush2",8,1,"acorn",14,1) });
+        }
     }
 
     public static class Tut

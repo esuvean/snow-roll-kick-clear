@@ -1,4 +1,4 @@
-// UI 아이콘을 코드로 그려요 (이미지 파일 없이)
+// UI 아이콘. 게임 모델로 뽑은 아이콘 모음이 먼저고, 없으면 코드로 그린 그림을 써요
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -75,9 +75,19 @@ namespace SnowKick
         static readonly Dictionary<string, Sprite> cache = new Dictionary<string, Sprite>();
         static Color H(string h) => Pal.H(h);
         static Vector2 V(float x, float y) => new Vector2(x, y);
+        // 아이콘 모음 그림(Resources/SnowKickUI/icons)에 들어 있는 순서. 한 칸 128, 한 줄에 8개
+        const string SHEET = "ball ball_0 ball_1 ball_2 ball_3 ball_4 ball_5 boot capsule check cloud clover coin duck fire flag glove lock magnet map menu moon o_acorn o_angel o_bell o_bow o_cane o_cone o_cookie o_crystal o_flake o_glitter o_heart o_sock o_star o_stripe q shoe shop snow sound storm sun tree v_alamp v_arch v_aurora v_bench v_birdh v_bulb v_crown v_family v_fence v_flags v_fly v_fountain v_garland v_gift v_h1 v_h2 v_h3 v_lamp v_mail v_man v_pots v_ribbon v_sign v_sled v_snowlan v_tglit v_tlit v_topper v_wood v_wreath x";
+        static Dictionary<string, int> at; static Texture2D sheet; static bool sheetTried;
+        static Sprite FromSheet(string k)
+        {
+            if (!sheetTried) { sheetTried = true; sheet = Resources.Load<Texture2D>("SnowKickUI/icons"); at = new Dictionary<string, int>(); var n = SHEET.Split(' '); for (int i = 0; i < n.Length; i++) at[n[i]] = i; }
+            if (sheet == null || !at.TryGetValue(k, out var q)) return null;
+            float c = sheet.width / 8f; return Sprite.Create(sheet, new Rect(q % 8 * c, sheet.height - (q / 8 + 1) * c, c, c), new Vector2(.5f, .5f), 100);
+        }
         public static Sprite Get(string k)
         {
             if (cache.TryGetValue(k, out var s) && s) return s;
+            s = FromSheet(k); if (s != null) { cache[k] = s; return s; } // 게임 모델로 뽑은 3D 아이콘이 있으면 그걸 쓴다
             var p = new Paint();
             switch (k)
             {
