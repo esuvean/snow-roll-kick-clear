@@ -11,8 +11,8 @@ namespace SnowKick
 {
     public partial class SKGame
     {
-        public static readonly string[] EVS = { "egg", "bent", "xylo", "bowl", "smile", "bell", "igloo", "icicle", "star", "aurora", "photo", "cornice", "wind7", "icedrop", "icefall", "gust", "meteor", "wish", "aval", "crack", "fish", "sled", "rogue", "chest", "cub", "mom" };
-        public static readonly string[] EVN = { "눈사람 친구", "휘어진 나무의 선물", "그루터기 실로폰", "언덕 눈덩이 볼링", "꽃으로 그린 웃는 얼굴", "얼어붙은 종", "등불 끝의 이글루", "고드름 연주", "떨어진 별", "오로라 불꽃놀이", "눈사람들의 단체 사진", "눈처마 무너짐", "골짜기 바람", "떨어지는 고드름", "폭포 얼음 깨짐", "돌풍", "별똥별", "소원 종", "산사태", "얼음 금", "얼음낚시", "썰매 타기", "굴러 내려오는 눈덩이", "곰 굴 보물상자", "아기 곰 공놀이", "엄마 곰" };
+        public static readonly string[] EVS = { "egg", "bent", "xylo", "bowl", "smile", "bell", "igloo", "icicle", "star", "aurora", "photo", "cornice", "wind7", "icedrop", "icefall", "gust", "meteor", "wish", "aval", "crack", "fish", "sled", "rogue", "chest", "cub", "mom", "wade", "hiss", "steam", "monkey", "deer", "mushfield", "squirrel", "owl", "dog", "train", "knock", "fight", "photo20" };
+        public static readonly string[] EVN = { "눈사람 친구", "휘어진 나무의 선물", "그루터기 실로폰", "언덕 눈덩이 볼링", "꽃으로 그린 웃는 얼굴", "얼어붙은 종", "등불 끝의 이글루", "고드름 연주", "떨어진 별", "오로라 불꽃놀이", "눈사람들의 단체 사진", "눈처마 무너짐", "골짜기 바람", "떨어지는 고드름", "폭포 얼음 깨짐", "돌풍", "별똥별", "소원 종", "산사태", "얼음 금", "얼음낚시", "썰매 타기", "굴러 내려오는 눈덩이", "곰 굴 보물상자", "아기 곰 공놀이", "엄마 곰", "온천욕", "치이익 수증기", "온천 김", "눈원숭이 온천욕", "사슴 무리", "사슴 발자국 버섯 밭", "다람쥐 도토리", "부엉이 나무", "목장 강아지", "기차", "노크하고 튀기", "아이들 눈싸움", "마지막 단체 사진" };
 
         readonly HashSet<string> evSet = new HashSet<string>(); string evSrc;
         bool EvHas(string k)
@@ -117,7 +117,7 @@ namespace SnowKick
         readonly List<Transform> flagSegs = new List<Transform>();
         void Flag(Transform pole, string col, Vector3 at, float k = 1)
         {
-            Transform par = Part.Pivot(pole, "깃발", at);
+            Transform par = Part.Pivot(pole, "깃발", new Vector3(0, at.y, 0)); // 깃대 가운데를 축으로 돈다
             for (int i = 0; i < 4; i++)
             {
                 var seg = Part.Pivot(par, "깃발 조각", i == 0 ? Vector3.zero : new Vector3(.12f * k, 0, 0));
@@ -127,12 +127,11 @@ namespace SnowKick
         }
         void FlagStep()
         {
-            float t = Time.time, w = 1 + (MD.wind > 0 ? MD.wind : .3f);
+            // 첫 조각이 바람 쪽을 보고, 뒤 조각들이 물결처럼 따라온다. 바람이 약하면 아래로 처진다
             for (int i = 0; i < flagSegs.Count; i++)
             {
-                var s = flagSegs[i]; if (!s) continue; int k = i % 4;
-                float a = Mathf.Sin(t * 5.5f * w - k * 1.1f + i * .3f) * (8 + k * 7) * w;
-                s.localRotation = Quaternion.Euler(Mathf.Sin(t * 3.1f - k) * 4, a, Mathf.Sin(t * 4.3f - k * .8f) * 3);
+                var s = flagSegs[i]; if (!s) continue; int k = i % 4; float a = Mathf.Sin(flagT - k * 1.1f + i / 4 * 1.3f) * (4 + k * 5) * (.5f + flagS), dr = -(1 - flagS) * (1 - flagS) * (k == 0 ? 14 : 13);
+                var q = Quaternion.Euler(0, a, dr); s.localRotation = k == 0 ? Quaternion.Inverse(s.parent.parent.localRotation) * FlagYaw(i / 4) * q : q;
             }
         }
 
@@ -439,11 +438,11 @@ namespace SnowKick
                 if (sm) { HideCode(s, sm, beam); sm.SetAsFirstSibling(); }
                 if (!starL) starL = AddLamp(0, 0, 0, 4); // 별빛은 하나만 만들어 두고 옮겨 쓴다 (밤마다 쌓이지 않게)
                 if (starL) starL.transform.localPosition = new Vector3(starP.x, outH(starP.x, starP.z) + .8f, starP.z);
-                starT_ = s; flash = Mathf.Max(flash, .25f); Snd("cling");
-                Puff(starP.x, 6, starP.z, 30, PGold, 1, 1, .06f, 1.5f);
+                starT_ = s; s.gameObject.SetActive(false); if (starL) starL.enabled = false; ShootStar(starP.x, starP.z, () => { if (s) s.gameObject.SetActive(true); if (starL) starL.enabled = true; flash = Mathf.Max(flash, .25f); Snd("cling"); });
                 Toast("반짝! 어딘가에 별똥별이 떨어졌어요. 빛기둥을 찾아가 봐요", 4, Pal.H("#ffd23f"));
                 return;
             }
+            if (!starT_.gameObject.activeSelf) return; if (Rnd < dt * 7) { float q = Rnd * 6.283f, r = Rnd * .7f; Spark(STAR, J2U(starP.x + Mathf.Cos(q) * r, outH(starP.x, starP.z) + .2f + Rnd * .6f, starP.z + Mathf.Sin(q) * r), new Vector3(0, .5f, 0), .10f + Rnd * .12f, 1.1f, STARC[(int)(Rnd * 4.99f)], 0, 8 + Rnd * 6); }
             starT_.GetChild(0).localPosition = new Vector3(0, .35f + Mathf.Sin(Time.time * 3) * .06f, 0); starT_.GetChild(0).localRotation = Quaternion.Euler(0, Time.time * 60, 0);
             if (Hyp(P.x - starP.x, P.z - starP.z) < 1.3f) { Destroy(starT_.gameObject); starT_ = null; StarLightOff(); EvDone("star", 600, "떨어진 별을 주웠어요!", starP.x, starP.z); }
         }

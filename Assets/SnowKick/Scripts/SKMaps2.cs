@@ -204,14 +204,18 @@ namespace SnowKick
             if (u >= 1) { c.on = false; P.x = c.x1; P.z = c.z1; arCd = .5f; }
         }
         /// 층이 있는 맵에서 걷기: 낭떠러지는 못 지나가고, 사다리 쪽으로 걸으면 저절로 탄다
+        static readonly float[] SHORT = { .6f, .35f, .18f };
         void CliffWalk(ref float nx, ref float nz, float ix, float iz)
         {
             float h0 = outH(P.x, P.z); bool st0 = Steep(P.x, P.z);
             bool blocked(float x, float z) => Mathf.Abs(outH(x, z) - h0) > .25f || !st0 && Steep(x, z);
             if (!blocked(nx, nz)) { slP.Moved(ix, iz, nx - P.x, nz - P.z); return; }
             if ((ix != 0 || iz != 0) && TryClimb(ix, iz)) { nx = P.x; nz = P.z; return; }
+            // 빨리 달리거나 화면이 느려서 한 걸음이 크면, 걸어갈 수 있는 비탈도 막힌 것처럼 보인다 → 걸음을 잘게 나눠서 다시 본다
+            float fx = nx - P.x, fz = nz - P.z, fd = Hyp(fx, fz);
+            foreach (var f in SHORT) { float sx = P.x + fx * f, sz = P.z + fz * f; if (blocked(sx, sz) || Mathf.Abs(outH(sx, sz) - h0) > fd * f * 1.2f + .01f) continue; nx = sx; nz = sz; slP.Moved(ix, iz, nx - P.x, nz - P.z); return; }
             if (S.time > wallT && (ix != 0 || iz != 0)) { wallT = S.time + 25; Toast("여기는 너무 높아요. 사다리 쪽으로 걸으면 저절로 타요", 3.2f, "map"); }
-            Slide(ref nx, ref nz, P.x, P.z, slP, (x, z) => !blocked(x, z) && sd(x, z) < -.2f && Mathf.Abs(outH(x, z) - h0) <= Hyp(x - P.x, z - P.z) * .9f + .02f);
+            Slide(ref nx, ref nz, P.x, P.z, slP, (x, z) => !blocked(x, z) && sd(x, z) < -.2f && Mathf.Abs(outH(x, z) - h0) <= Hyp(x - P.x, z - P.z) * 1.15f + .02f);
             slP.Moved(ix, iz, nx - P.x, nz - P.z);
         }
         /// 눈덩이나 물건에 밀려서 다른 층으로 넘어가지 않게
@@ -303,7 +307,7 @@ namespace SnowKick
         bool InCave(float x, float z) => MI == 7 && Hyp(x - Maps.CAVE.x, z - Maps.CAVE.y) < Maps.CAVE.z + .5f;
         void CaveLight(float dt)
         {
-            IceStep(); WindFlagStep();
+            IceStep(); FlagWind(dt); WindFlagStep();
             float want = MI == 7 && P.x < -6 && cine == null && panel != "title" ? Mathf.Clamp01((-10 - P.z) / 5) : MI == 10 && cine == null ? Mathf.Min(.8f, aubT / 3) : 0; // 소원 종을 울리면 낮에도 밤하늘처럼 어두워지고 오로라가 보인다
             caveK = Mix(caveK, want, Mathf.Min(1, dt * 2)); float c = caveK; if (c < .01f) { caveK = c = 0; return; }
             void mx(int k, float r, float g, float b) { E[k][0] = Mix(E[k][0], r, c); E[k][1] = Mix(E[k][1], g, c); E[k][2] = Mix(E[k][2], b, c); }

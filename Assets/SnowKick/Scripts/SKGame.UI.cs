@@ -90,7 +90,7 @@ namespace SnowKick
             bubble = Card("말풍선", hud, 27, 5, false); bubble.sizeDelta = new Vector2(320, 60); bubble.pivot = new Vector2(.5f, 0); tBubble = Txt(bubble, "", F_S, INK, TextAnchor.MiddleCenter, "말"); Pad(tBubble.rectTransform, 8, 5, 8, 0);
             tBanner = Stroke(Txt(canvas.transform, "", 64, Color.white, TextAnchor.MiddleCenter, "배너"), NAVY, 5, 4); Place(tBanner.rectTransform, new Vector2(.5f, .72f), Vector2.zero, new Vector2(700, 180));
 
-            BuildShop(); BuildDex(); BuildMenu(); BuildWM(); BuildClear(); BuildGacha(); Build60(); BuildTitle();
+            BuildShop(); BuildDex(); BuildMenu(); BuildWM(); BuildClear(); BuildGacha(); BuildPhoto(); Build60(); BuildTitle();
             hud.gameObject.SetActive(false);
         }
         static string Hi(string s) => $"<color={T_OR}>{s}</color>";
@@ -138,6 +138,8 @@ namespace SnowKick
             {
                 int gm = GMaxL;
                 if (MI == 14) { var row = Row(shopList, "생선 통조림", "1분 동안 엄마 곰이 얌전해져요\n그동안 보물상자를 열 수 있어요", "o_heart", 96); if (fedT > 0) Btn(row, "먹는 중", null, K.Plain, 64, 150).interactable = false; else { var b = Btn(row, Num(FISHC), BuyFish, K.Go, 64, 150, F_M, "coin"); b.interactable = S.coin >= FISHC; } }
+                if (MI == 17) { var row = Row(shopList, "강아지 간식", S.dog == 2 ? "강아지가 떠나 버렸어요…" : "목장 강아지가 친구가 돼서\n내 뒤를 졸졸 따라와요", "o_heart", 96); if (S.dog != 0) Btn(row, S.dog == 1 ? "친구!" : "없어요", null, K.Plain, 64, 150).interactable = false; else { var b = Btn(row, Num(TREATC), BuyTreat, K.Go, 64, 150, F_M, "coin"); b.interactable = S.coin >= TREATC; } }
+                if (MI == 19) { var row = Row(shopList, "집합! 호루라기", isNight ? "밤에는 다들 집에서 쉬어요\n낮에 다시 불어 봐요" : "1분 동안 마을 사람들이\n트리 앞에 모여요", "bell", 96); if (gatherT > 0) Btn(row, "모이는 중", null, K.Plain, 64, 150).interactable = false; else { var b = Btn(row, Num(GATHERC), BuyGather, K.Go, 64, 150, F_M, "coin"); b.interactable = S.coin >= GATHERC && !isNight; } }
                 for (int n = 0; n < GearData.Keys.Length; n++)
                 {
                     var k = GearData.Keys[n]; var g = GearData.G[k]; int v = S.Gear(k), nx = Mathf.Min(10, v + 1);
@@ -197,8 +199,8 @@ namespace SnowKick
                     if (q > 0) { var b = Btn(it, hid ? "꺼내기" : "숨기기", () => { S.hid[ix] = !S.hid[ix]; Snd("item"); RefreshVillage(); DexUI(); Save(); }, hid ? K.Go : K.Plain, 48, 132, F_S); Place((RectTransform)b.transform, new Vector2(.5f, 0), new Vector2(0, 14), new Vector2(132, 48), new Vector2(.5f, 0)); }
                 }
         }
-        static readonly int[] EVMAP = { 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 7, 8, 9, 10, 11, 11, 12, 13, 13, 14, 14, 15, 15, 15 };
-        static readonly string[] EVHINT = { "머리 없는 눈사람에게 머리를 만들어 줘요", "눈이 잔뜩 쌓인 나무가 있대요", "그루터기 다섯 개가 나란히…", "언덕 꼭대기에서 큰 걸 굴려 볼까요", "왼쪽 아래 언덕의 눈을 모두 치워요", "산길 어딘가 얼어붙은 종", "밤에 켜지는 등불을 따라가요", "길이가 다른 고드름 다섯 개", "밤하늘을 잘 봐요", "오로라가 뜬 밤, 아주 큰 눈덩이로", "맵 1~5 이벤트를 모두 찾고 정상에 올라요", "윗층 가장자리를 걸어 봐요", "바람 부는 날 출렁다리를 건너요", "동굴 천장을 조심해요", "폭포 근처에서 기다려 봐요", "바람 부는 능선에서 눈덩이를 굴려요", "구름 위에서 하늘을 봐요", "꼭대기에 있는 종을 울려 봐요", "비탈에서 우르르 소리가 나면…", "얼음 위에 아주 큰 눈덩이를 올리면?", "호수에 의자가 하나 있어요", "꼭대기에 썰매가 기다려요", "위에서 뭔가 굴러와요", "밤에 살금살금 곰 굴로", "빨간 줄 공을 차 봐요", "낮에 곰 굴 앞은 조심해요" };
+        static readonly int[] EVMAP = { 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 5, 6, 7, 8, 9, 10, 11, 11, 12, 13, 13, 14, 14, 15, 15, 15, 16, 16, 16, 16, 17, 17, 17, 17, 18, 19, 20, 20, 20 };
+        static readonly string[] EVHINT = { "머리 없는 눈사람에게 머리를 만들어 줘요", "눈이 잔뜩 쌓인 나무가 있대요", "그루터기 다섯 개가 나란히…", "언덕 꼭대기에서 큰 걸 굴려 볼까요", "왼쪽 아래 언덕의 눈을 모두 치워요", "산길 어딘가 얼어붙은 종", "밤에 켜지는 등불을 따라가요", "길이가 다른 고드름 다섯 개", "밤하늘을 잘 봐요", "오로라가 뜬 밤, 아주 큰 눈덩이로", "맵 1~5 이벤트를 모두 찾고 정상에 올라요", "윗층 가장자리를 걸어 봐요", "바람 부는 날 출렁다리를 건너요", "동굴 천장을 조심해요", "폭포 근처에서 기다려 봐요", "바람 부는 능선에서 눈덩이를 굴려요", "구름 위에서 하늘을 봐요", "꼭대기에 있는 종을 울려 봐요", "비탈에서 우르르 소리가 나면…", "얼음 위에 아주 큰 눈덩이를 올리면?", "호수에 의자가 하나 있어요", "꼭대기에 썰매가 기다려요", "위에서 뭔가 굴러와요", "밤에 살금살금 곰 굴로", "빨간 줄 공을 차 봐요", "낮에 곰 굴 앞은 조심해요", "따뜻한 물에 몸을 담가 봐요", "온천에 눈덩이를 넣으면?", "온천에 오래 있어 봐요", "온천에 누가 놀러 와요", "숲에서 기다리면 두두두…", "사슴이 지나간 자리를 봐요", "찍찍 소리를 따라가요", "큰 자작나무를 뻥 차 봐요", "강아지에게 간식을 사 줘요", "기찻길의 눈을 치워요", "문 앞에서 똑똑똑", "아이들이 노는 곳으로 가요", "마지막 마을을 다 치워요" };
         void EventDexUI()
         {
             dexInfo.text = $"찾은 이벤트  <color={T_SUB}>{EvCount()}/{EVS.Length}</color>"; dexBar.Set((float)EvCount() / EVS.Length);
@@ -230,7 +232,7 @@ namespace SnowKick
             wipeBtnT = Btn(v, "", () =>
             {
                 if (!wipeSure) { wipeSure = true; MenuUI(); return; }
-                bool m = S.mute; S = new SaveState(); S.mute = m; S.Fix(); Enter(0); P.x = B.FIRE.x; P.z = 1.9f; P.a = 0; P.moved = 0; Show(null); Save(); Toast("처음부터 다시 시작해요");
+                bool m = S.mute; WipeMaps(); S = new SaveState(); S.mute = m; S.Fix(); Enter(0); P.x = B.FIRE.x; P.z = 1.9f; P.a = 0; P.moved = 0; Show(null); Save(); Toast("처음부터 다시 시작해요");
             }, K.Plain, 76, -1, F_M, "snow", true).GetComponentInChildren<Text>();
             var n = Txt(v, "치운 눈과 눈덩이는 저절로 저장돼요", F_S, SUB); LE(n, 40);
             Btn(v, "발표용 테스트 도구", () => { toolBox.gameObject.SetActive(!toolBox.gameObject.activeSelf); }, K.Plain, 60, -1, F_S);
@@ -250,7 +252,7 @@ namespace SnowKick
             tool("장식 5개 더", () => { var L = new List<int>(); for (int i = 0; i < 50; i++) if (S.dex[i] == 0) L.Add(i); for (int k = 0; k < 5 && L.Count > 0; k++) { int j = UnityEngine.Random.Range(0, L.Count); var d = Dex.All[L[j]]; L.RemoveAt(j); Give(d.r, d.i, true); } });
             tool("장식 50개 모두", () => { foreach (var d in Dex.All) if (S.dex[Dex.Index(d.r, d.i)] == 0) Give(d.r, d.i, true); });
             tool("장식 처음으로", () => { S.dex = new int[50]; S.hid = new bool[50]; S.dexDone = new bool[6]; RefreshVillage(); });
-            tool("맵 이벤트 처음으로", () => { S.evs = ""; S.chest = ""; GoMap(MI); });
+            tool("맵 이벤트 처음으로", () => { S.evs = ""; S.chest = ""; S.dog = 0; GoMap(MI); });
             tool("눈 96%까지 치우기", () => { for (int q = 0; q < N * N; q++) if (snow[q] == 1 && left > TOTAL * .04f) { snow[q] = 0; disp[q] = 0; left--; cleaned++; } maskDirty = true; });
             tool("이 맵 처음부터", () => { S.cleared = false; S.miles = 0; ResetMap(); });
         }
@@ -274,7 +276,7 @@ namespace SnowKick
             Text stat(Transform p, string ic, string label) { var r = HList(p, 10, TextAnchor.MiddleLeft); Img(r, SOFT, Round(20)); r.GetComponent<HorizontalLayoutGroup>().padding = new RectOffset(12, 10, 8, 8); LE(r, 76, 280); var ib = RT("아이콘틀", r); LE(ib, 56, 56); Icon(ib, ic, Vector2.zero, 56); var tv = VList(r, 0); LE(tv, -1, -1, 1); Txt(tv, label, F_S, SUB, TextAnchor.MiddleLeft); return Txt(tv, "", F_M, INK, TextAnchor.MiddleLeft); }
             var r1 = HList(v, 12, TextAnchor.MiddleCenter, true); LE(r1, 76); clearT = stat(r1, "sun", "걸린 시간"); clearD = stat(r1, "ball", "마지막 눈덩이");
             var r2 = HList(v, 12, TextAnchor.MiddleCenter, true); LE(r2, 76); clearN = stat(r2, "o_cone", "붙인 물건"); clearDx = stat(r2, "v_h1", "모은 장식");
-            clearNext = Btn(v, "", () => GoMap(MI + 1), K.Go, 84, -1, F_L);
+            clearNext = Btn(v, "", () => { if (MI == 19) PhotoStart(); else GoMap(MI + 1); }, K.Go, 84, -1, F_L);
             Btn(v, "눈을 다시 쌓고 또 치우기", ResetMap, K.Plain, 64);
             var row = HList(v, 12, TextAnchor.MiddleCenter, true); LE(row, 64);
             Btn(row, "월드맵", () => Show("wm"), K.Blue, 64, 270); Btn(row, "둘러보기", () => { cine = null; Show(null); }, K.Blue, 64, 270);
@@ -283,9 +285,23 @@ namespace SnowKick
         {
             int t = Mathf.FloorToInt(S.time); bool nx = MI + 1 < Maps.ReadyCount; var n = nx ? Maps.MP[MI + 1] : null;
             clearH.text = $"{MD.n} 청소 끝!";
-            clearP.text = MI == 10 && cine != null && cine.first ? "별빛 산 정상에서 해가 떠올라요!\n이제 산 반대편으로 내려가요" : nx ? (cine != null && cine.first ? $"맵 {MI + 2}. {n.n} 맵이 열렸어요" : "이번에도 반짝반짝하게 치웠어요") : $"맵 1~{Maps.ReadyCount}를 모두 치웠어요!\n다음 맵은 업데이트에서 열려요";
+            clearP.text = MI == 10 && cine != null && cine.first ? "별빛 산 정상에서 해가 떠올라요!\n이제 산 반대편으로 내려가요" : nx ? (cine != null && cine.first ? $"맵 {MI + 2}. {n.n} 맵이 열렸어요" : "이번에도 반짝반짝하게 치웠어요") : $"맵 {Maps.ReadyCount}개를 모두 치웠어요! 정말 대단해요\n마을 사람들과 다 같이 사진을 찍어요";
             clearT.text = $"{t / 60}분 {t % 60}초"; clearD.text = finD > 0 ? mt(finD) : "-"; clearN.text = $"{S.stk}개"; clearDx.text = $"{DexN}/50";
-            clearNext.gameObject.SetActive(nx); if (nx) SetBtn(clearNext, "다음 맵으로");
+            clearNext.gameObject.SetActive(nx || MI == 19); SetBtn(clearNext, nx ? "다음 맵으로" : "마을 사람들과 마지막 사진 찍기");
+        }
+        /// 엔딩 사진: 하얀 사진 틀을 화면에 씌운다 (안쪽은 진짜 게임 화면이 그대로 보인다)
+        void BuildPhoto()
+        {
+            var root = RT("창 photo", canvas.transform); Fill(root); Color paper = Pal.H("#fffaf0"), dim = new Color(.13f, .16f, .28f, .55f);
+            var hole = RT("사진", root); hole.anchorMin = new Vector2(.5f, .5f); hole.anchorMax = new Vector2(.5f, .5f); hole.sizeDelta = new Vector2(640, 660); hole.anchoredPosition = new Vector2(0, 60);
+            void bar(string n, float x, float y, float w, float h, Color c) { var b = RT(n, hole); Place(b, new Vector2(.5f, .5f), new Vector2(x, y), new Vector2(w, h)); Img(b, c, null, true); }
+            const float D = 2200, W = 640, H = 660, E = 26, F = 150; // 바깥은 어둡게, 안쪽 테두리는 사진 종이
+            bar("위 어둠", 0, H / 2 + E + D / 2, D * 2, D, dim); bar("아래 어둠", 0, -H / 2 - F - D / 2, D * 2, D, dim); bar("왼쪽 어둠", -W / 2 - E - D / 2, (E - F) / 2, D, H + E + F, dim); bar("오른쪽 어둠", W / 2 + E + D / 2, (E - F) / 2, D, H + E + F, dim);
+            bar("위", 0, H / 2 + E / 2, W + E * 2, E, paper); bar("아래", 0, -H / 2 - F / 2, W + E * 2, F, paper); bar("왼쪽", -W / 2 - E / 2, 0, E, H, paper); bar("오른쪽", W / 2 + E / 2, 0, E, H, paper);
+            var t = Txt(hole, "포근한 겨울마을, 마지막 사진", F_L, INK); Place(t.rectTransform, new Vector2(.5f, 0), new Vector2(0, -52), new Vector2(640, 48), new Vector2(.5f, .5f));
+            var s = Txt(hole, "끝까지 함께 치워 줘서 고마워요!", F_S, SUB); Place(s.rectTransform, new Vector2(.5f, 0), new Vector2(0, -100), new Vector2(640, 36), new Vector2(.5f, .5f));
+            var ok = Btn(root, "좋아요!", PhotoEnd, K.Go, 84, 260, F_L); Place((RectTransform)ok.transform, new Vector2(.5f, .5f), new Vector2(0, -H / 2 - F - 10), new Vector2(260, 84), new Vector2(.5f, .5f));
+            root.gameObject.SetActive(false); panels["photo"] = root.gameObject;
         }
         void BuildGacha() { Window("gacha", "뽑기 결과", out var body, true, 620, 800); var sc = Scroll(body, out gachaBox); Fill(sc); }
         void GachaResult(List<(int, int, bool)> got)
@@ -322,6 +338,7 @@ namespace SnowKick
         {
             if (panel == "shop" && k != "shop") shopSnooze = true;
             if (panel == "clear" && k != "clear") cine = null;
+            if (panel == "photo" && k != "photo") photoOn = false;
             if (panel == "title" && k == null && !started) return;
             panel = k;
             foreach (var kv in panels) kv.Value.SetActive(kv.Key == k);
@@ -428,7 +445,7 @@ namespace SnowKick
                 float sc = p.age < .15f ? Mix(.6f, 1.1f, p.age / .15f) : p.age < .3f ? Mix(1.1f, 1, (p.age - .15f) / .15f) : 1; p.r.localScale = Vector3.one * sc;
                 if (p.age > 1f) { var c = p.t.color; c.a = 1 - (p.age - 1) / .5f; p.t.color = c; }
             }
-            bool live = cine == null && (panel == null || panel == "shop");
+            bool live = cine == null && !photoOn && (panel == null || panel == "shop");
             string say = live ? EG.say : "";
             bubble.gameObject.SetActive(!string.IsNullOrEmpty(say));
             if (!string.IsNullOrEmpty(say)) { if (tBubble.text != say) { tBubble.text = say; tBubble.horizontalOverflow = HorizontalWrapMode.Overflow; bubble.sizeDelta = new Vector2(Mathf.Min(520, tBubble.preferredWidth + 48), 60); } if (WorldToCanvas(EggSayPos(), out var lp)) bubble.anchoredPosition = lp; }
@@ -455,8 +472,8 @@ namespace SnowKick
             tMapName.text = $"<color={T_SUB}>{MI + 1}.</color> {MD.n}";
             float a = CleanPct * 100; tClean.text = (a >= 100 ? "100" : a >= 10 ? Mathf.Floor(a).ToString("0") : (Mathf.Floor(a * 10) / 10).ToString("0.0")) + "%";
             flagIcon.color = a >= 60 ? Color.white : new Color(.8f, .87f, .95f, .95f);
-            kickBtn.gameObject.SetActive(IsMob); keysCard.gameObject.SetActive(!IsMob && S.tut < 7 && panel == null);
-            string s = ""; bool live = panel == null && cine == null, roll = live && P.rolling && ball != null && !ball.head;
+            kickBtn.gameObject.SetActive(IsMob && !photoOn); keysCard.gameObject.SetActive(!IsMob && S.tut < 7 && panel == null);
+            string s = ""; bool live = panel == null && cine == null && !photoOn, roll = live && P.rolling && ball != null && !ball.head;
             if (live)
             {
                 float d = ball != null ? Hyp(ball.x - P.x, ball.z - P.z) - rad(ball.g) : 9;

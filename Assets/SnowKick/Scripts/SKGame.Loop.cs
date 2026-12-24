@@ -180,6 +180,7 @@ namespace SnowKick
         }
 
         void OnApplicationPause(bool p) { if (p) Save(); }
+        Vector2 jgI, jgV; float jgH; int jgN;
         void OnApplicationQuit() { Save(); }
 
         void KeepIn()
@@ -234,7 +235,7 @@ namespace SnowKick
             }
             if (climb.on) { ClimbStep(dt); WindStep(dt); EggStep(dt); EventStep(dt); return; } // 사다리를 타는 동안에는 다른 조작을 받지 않는다
             if (RideStep(dt)) { WindStep(dt); EggStep(dt); EventStep(dt); saveT += dt; if (saveT > 30) { saveT = 0; Save(); } return; } // 날아가는 중, 썰매, 낚시
-            var mi = MoveInput(); float ix = mi.x, iz = mi.y, m = Hyp(ix, iz);
+            var mi = MoveInput(); float ix = mi.x, iz = mi.y, m = Hyp(ix, iz); if (stun > 0) m = 0;
             if (m > .2f) { ix /= m; iz /= m; m = 1; } else m = 0;
             AutoRoll(ix, iz, m, dt);
             if (Kroll && (P.fall > 0 || P.kick > 0)) Kroll = false;
@@ -296,7 +297,7 @@ namespace SnowKick
                     }
                     if (shine(b) > 0 && Rnd < dt * (4 + Mathf.Min(6, shine(b)) * 7)) SparkleFx(b);
                     if (b.hitCamp && b.warned < S.time) { b.warned = S.time + 12; Warn("눈덩이는 모닥불 구역에 못 들어가요. 밖에 두고 들어가요"); }
-                    if (n > 0 && Rnd < dt * 40 * Mathf.Min(1, b.rec + .3f)) { float sd2 = Rnd < .5f ? -1 : 1, o2 = R * (.55f + Rnd * .5f); Puff(b.x + Mathf.Cos(P.a) * o2 * sd2 + Mathf.Sin(P.a) * R * .4f, .12f, b.z - Mathf.Sin(P.a) * o2 * sd2 + Mathf.Cos(P.a) * R * .4f, 2, PSnow, 1.2f, 2.2f, .035f + b.g * .03f, .55f); }
+                    if (n > 0 && Rnd < dt * 40 * Mathf.Min(1, b.rec + .3f)) { float sd2 = Rnd < .5f ? -1 : 1, o2 = R * (.55f + Rnd * .5f); Puff(b.x + Mathf.Cos(P.a) * o2 * sd2 + Mathf.Sin(P.a) * R * .4f, .12f, b.z - Mathf.Sin(P.a) * o2 * sd2 + Mathf.Cos(P.a) * R * .4f, 2, PSnow, 1.2f, 2.2f, .035f + b.g * .03f, .55f); if (Rnd < .45f) Dust(b.x + Mathf.Cos(P.a) * o2 * sd2, .1f, b.z - Mathf.Sin(P.a) * o2 * sd2, 1, .16f + R * .3f, .7f, .30f); }
                 }
             afterBall:
                 if (balls.Contains(b))
@@ -330,7 +331,7 @@ namespace SnowKick
                     float sk = Mathf.Min(1, dt * (m > 0 ? 2 : 1.3f)); ivx += ((m > 0 ? ix * speed * 1.12f : 0) - ivx) * sk; ivz += ((m > 0 ? iz * speed * 1.12f : 0) - ivz) * sk; P.sp = Hyp(ivx, ivz); if (P.sp > .05f) { dirx = ivx / P.sp; dirz = ivz / P.sp; }
                     if (P.sp > 2.2f && Rnd < dt * 10) Puff(P.x, .05f, P.z, 1, PIce, .5f, .8f, .035f, .5f);
                 }
-                else { P.sp = Mix(P.sp, speed, Mathf.Min(1, dt * 12)); ivx = dirx * P.sp; ivz = dirz * P.sp; }
+                else { P.sp = Mix(P.sp, speed, Mathf.Min(1, dt * 12)); if (P.run && P.sp > 3 && Rnd < dt * 9) Dust(P.x - Mathf.Sin(P.a) * .25f, .06f, P.z - Mathf.Cos(P.a) * .25f, 1, .14f, .4f, .32f); ivx = dirx * P.sp; ivz = dirz * P.sp; }
                 if (m > 0 || P.sp > .1f)
                 {
                     float nx = P.x + dirx * P.sp * dt, nz = P.z + dirz * P.sp * dt;
@@ -344,6 +345,13 @@ namespace SnowKick
                     }
                     if (sd(nx, nz) > lim + .05f) { nx = P.x; nz = P.z; }
                     if (MD.cliff) CliffWalk(ref nx, ref nz, m > 0 ? ix : 0, m > 0 ? iz : 0);
+                    // 좁은 구석에서 같은 쪽으로 계속 밀 때 앞뒤로 덜덜 떨지 않게: 방금과 반대로 튕기면 잠깐 제자리에 선다
+                    if (m > 0 && !OnIce(P.x, P.z))
+                    {
+                        float vx = nx - P.x, vz = nz - P.z, vl = Hyp(vx, vz); bool same = ix * jgI.x + iz * jgI.y > .985f; if (!same) { jgH = 0; jgN = 0; } jgI = new Vector2(ix, iz);
+                        if (jgH > 0) { jgH -= dt; nx = P.x; nz = P.z; }
+                        else if (vl > 1e-3f) { if (same && vx * jgV.x + vz * jgV.y < -.2f * vl) { if (++jgN >= 2) { jgH = .35f; jgN = 0; nx = P.x; nz = P.z; } } jgV = new Vector2(vx, vz) / vl; }
+                    }
                     if (OnIce(P.x, P.z) && dt > 1e-4f) { ivx = Mix(ivx, (nx - P.x) / dt, .5f); ivz = Mix(ivz, (nz - P.z) / dt, .5f); }
                     P.x = nx; P.z = nz;
                 }
@@ -365,7 +373,7 @@ namespace SnowKick
 
             float mv = Hyp(P.x - ox, P.z - oz); P.moved += mv; P.ph += Mathf.Min(mv, B.run * dt) * (P.run ? 4.6f : 5.6f);
             int q0 = Mathf.Clamp(ciz(P.z), 0, N - 1) * N + Mathf.Clamp(ci(P.x), 0, N - 1); bool on = disp[q0] > 128;
-            P.y = Mix(P.y, (on ? SNOWH * (hard[q0] > 0 ? .3f : .72f) : 0) + outH(P.x, P.z) + Bob(P.x, P.z), Mathf.Min(1, dt * 10));
+            P.y = Mix(P.y, (on ? SNOWH * (hard[q0] > 0 ? .3f : .72f) : 0) + outH(P.x, P.z) + Bob(P.x, P.z) - wadeK * .36f, Mathf.Min(1, dt * 10));
             if (P.run && m > 0 && on) { P.runT += dt; if (P.runT >= B.fallEvery) { P.runT = 0; if (P.safe <= 0 && Rnd < B.fallP) Tumble(); } }
             P.step += mv; if (P.step > .42f) { P.step = 0; P.side *= -1; Snd(on ? "step" : "step2"); }
             comboT -= dt; finT -= dt;
@@ -513,8 +521,9 @@ namespace SnowKick
             bool title = panel == "title";
             if (title) { tx = .6f; tz = 1.9f; d = 15 * (asp < 1 ? 1.3f : 1); pit = .56f; }
             if (cine != null) { tx = 0; tz = MD.wz + (MI == 4 ? 3 : 1); d = MD.vd * Mathf.Max(1, 1.16f / asp); pit = 1.02f; }
-            float lookUp = 0; bool lk = LookStep2(dt, title); if (lk) { tx = P.x; tz = P.z; d = lookD; pit = lookP; lookUp = lookU; }
-            bool slo = cine != null || title || lk || cam.p < .3f;
+            if (photoOn) { tx = Maps.TREE20.x; tz = Maps.TREE20.y + 4.4f; d = Mathf.Max(15, 15.6f / asp); pit = .34f; }
+            float lookUp = photoOn ? .7f + Mathf.Max(0, d - 15) * .09f : 0; bool lk = LookStep2(dt, title); if (lk) { tx = P.x; tz = P.z; d = lookD; pit = lookP; lookUp = lookU; }
+            bool slo = cine != null || title || lk || photoOn || cam.p < .3f;
             float kk = 1 - Mathf.Exp(-dt * (slo ? 1.8f : 6));
             float hh0 = cine != null ? MD.h(0, MD.wz) : title ? 0 : (climb.on ? P.y : outH(tx, tz)) + lookUp;
             if (!cam.init) { cam.init = true; cam.x = tx; cam.z = tz; cam.h = hh0; cam.dist = d; cam.p = pit; }
@@ -528,13 +537,14 @@ namespace SnowKick
             camU.transform.position = J2U(ey); camU.transform.LookAt(J2U(ta));
             RenderSettings.fogStartDistance = cine != null ? 150 : title ? 30 : cam.dist + 12;
             RenderSettings.fogEndDistance = cine != null ? 280 : title ? 74 : cam.dist + 46;
+            if (steamK > .01f) { RenderSettings.fogStartDistance = Mix(RenderSettings.fogStartDistance, cam.dist * .72f, steamK); RenderSettings.fogEndDistance = Mix(RenderSettings.fogEndDistance, cam.dist + 13, steamK); }
             if (cam.p < .4f && !title) { RenderSettings.fogStartDistance += 20; RenderSettings.fogEndDistance += 30; } // 올려다볼 때는 멀리까지 보이게
             LookStep(dt, nt, du);
             camU.farClipPlane = Mathf.Min(300, RenderSettings.fogEndDistance + 6); // 안개에 완전히 묻힌 먼 곳은 그리지 않는다
 
             // 눈덩이와 캐릭터
             foreach (var b in balls) UpdateBallTransform(b);
-            DrawHero(tt); DrawSnowman(tt); DrawFire(tt); FxStep(dt);
+            DrawHero(tt); DrawSnowman(tt); DrawFire(tt); FxStep(dt); SparkStep(dt);
             foreach (var o in OB) if (o.s == 0 && o.tr) { int oq = Mathf.Clamp(ciz(o.z), 0, N - 1) * N + Mathf.Clamp(ci(o.x), 0, N - 1); float sn = snow[oq] == 1 ? SNOWH * (hard[oq] > 0 ? .3f : .8f) : 0, hp = o.hop > 0 ? Mathf.Sin(o.hop * Mathf.PI) * 1.5f : 0; if (o.sn == sn + hp) continue; o.sn = sn + hp; o.tr.localPosition = new Vector3(o.x, outH(o.x, o.z) + sn + hp, o.z); }
             UpdateSnowMesh(dt);
             SnowfallFx(ta);

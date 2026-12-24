@@ -12,7 +12,7 @@ namespace SnowKick
 {
     public partial class SKGame
     {
-        class LowData { public Vector3[] v, n; public Vector2[] uv; public int[] t; public Vector3 size; public Mesh mesh; }
+        class LowData { public Vector3[] v, n; public Vector2[] uv; public int[] t; public Vector3 size; public Mesh mesh; public Vector3[] piv; public byte[] bi, bw; }
         static readonly Dictionary<string, LowData> lows = new Dictionary<string, LowData>();
         static readonly Dictionary<string, string> LowAlias = new Dictionary<string, string> { ["tree"] = "pine", ["mush2"] = "mush" };
         static string LowKey(string k) => LowAlias.TryGetValue(k, out var a) ? a : k;
@@ -35,6 +35,8 @@ namespace SnowKick
             }
             for (int i = 0; i < ni; i++) d.t[i] = ix[i];
             d.size = hi - lo;
+            // 걷는 친구들은 뒤에 뼈대가 더 있다: 뼈 개수, 축 위치, 점마다 (뼈 번호), 점마다 (따라가는 정도)
+            int e = 8 + nv * 32 + ni * 2; if (b.Length > e + 4) { int nb = BitConverter.ToInt32(b, e); e += 4; d.piv = new Vector3[nb]; for (int i = 0; i < nb; i++, e += 12) d.piv[i] = new Vector3(BitConverter.ToSingle(b, e), BitConverter.ToSingle(b, e + 4), BitConverter.ToSingle(b, e + 8)); d.bi = new byte[nv]; d.bw = new byte[nv]; Buffer.BlockCopy(b, e, d.bi, 0, nv); Buffer.BlockCopy(b, e + nv, d.bw, 0, nv); }
             d.mesh = LowMake(d, 1); d.mesh.name = "가벼운 " + k;
             lows[k] = d; return d;
         }

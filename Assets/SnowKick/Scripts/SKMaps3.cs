@@ -14,8 +14,8 @@ namespace SnowKick
         void Reset3()
         {
             fl = null; sledOn = false; sledB = 0; sledCd = 1; fishOn = false; fishCd = 1; fishBite = false; fishShow = 0; idleT = 0; P.sit = false; ivx = ivz = 0;
-            wishCd = 0; wishSw = 0; aubT = 0; wishT = null; meteors.Clear(); avT = 50; avW = false; avWarnT = 0; rogueOn = false; rogueT = 40 + Rnd * 20; rogueW = false; rogue = null; sledTr = null; rodTr = lineTr = bobTr = fishItem = null;
-            mom = cub = null; toyTr = null; calmT = 0; fedT = 0; denCd = 0; chests.Clear(); cracks.Clear(); melts.Clear();
+            wishCd = 0; wishSw = 0; aubT = 0; wishT = null; SparkClear(); avT = 50; avW = false; avWarnT = 0; rogueOn = false; rogueT = 40 + Rnd * 20; rogueW = false; rogue = null; sledTr = null; rodTr = lineTr = bobTr = fishItem = null;
+            mom = cub = null; toyTr = null; calmT = 0; fedT = 0; denCd = 0; chests.Clear(); cracks.Clear(); melts.Clear(); Reset4();
         }
 
         /// 눈이 있으면 눈 위, 없으면 땅 위 높이
@@ -23,12 +23,12 @@ namespace SnowKick
         float TopSoft(float x, float z) { float a = 0; for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) a += TopY(x + i * .3f, z + j * .3f) - outH(x + i * .3f, z + j * .3f); return outH(x, z) + a / 9; }
         void RockAt(float x, float y, float z, float size, float yaw) { bool o = batching; batching = true; if (!PlaceModel("rock", x, y, z, size, false, yaw)) put("mid", M(T(x, y + size * .3f, z), RY(yaw), Sc(size * .5f, size * .38f, size * .45f)), "#8d99b4"); batching = o; }
         /// 곰 굴 둘레에는 나무와 바위를 두지 않는다. 구름 위 정상 둘레에는 아무것도 없다
-        bool NoScenery3(float x, float z) => MI == 10 || MI == 14 && sd(x, z) < 4 && Maps.rbox(x, z + 6, 23, 21, 10) < 0 || MI == 11 && z < -27 && z > -37;
+        bool NoScenery3(float x, float z) => MI >= 15 ? NoScenery4(x, z) : MI == 10 || MI == 14 && sd(x, z) < 4 && Maps.rbox(x, z + 6, 23, 21, 10) < 0 || MI == 11 && z < -27 && z > -37;
 
         // ───────── 저절로 움직이는 동안 (날아가기, 썰매, 낚시). true면 보통 조작을 쉰다 ─────────
         class FlS { public float vx, vz, t, d; }
         FlS fl;
-        public bool Busy => fl != null || sledOn || fishOn;
+        public bool Busy => fl != null || sledOn || fishOn || photoOn;
         bool RideStep(float dt)
         {
             if (fl != null)
@@ -40,7 +40,7 @@ namespace SnowKick
             }
             if (sledOn) { SledRide(dt); return true; }
             if (fishOn) { FishSit(dt); return true; }
-            return false;
+            return photoOn;
         }
         /// 휙 날아가기. 날아갈 곳이 벽이면 맵 가운데 쪽으로 날린다
         void Fling(float a, float v, float sec)
@@ -55,9 +55,9 @@ namespace SnowKick
             if (fl != null) return true;
             if (sledOn) { SledEnd(false, "썰매에서 내렸어요"); return true; }
             if (fishOn) { FishPull(); return true; }
-            return false;
+            return photoOn || MI == 19 && Knock();
         }
-        string KickWord => fishOn ? "낚기!" : sledOn ? "내리기" : "KICK";
+        string KickWord => fishOn ? "낚기!" : sledOn ? "내리기" : MI == 19 && NearDoor() >= 0 ? "노크" : "KICK";
         string RideHint()
         {
             if (fishOn) return fishBite ? (IsMob ? "지금! 낚기!" : "지금! Space로 낚아채요!") : "찌가 쑥 들어갈 때까지 기다려요. 움직이면 일어나요";
@@ -65,7 +65,7 @@ namespace SnowKick
             if (P.rolling || P.fall > 0) return null;
             if (MI == 12 && fishCd <= 0 && Hyp(P.x - Maps.SEAT.x, P.z - Maps.SEAT.y) < 2.2f) return "의자 옆에 가만히 서면 앉아서 낚시해요";
             if (MI == 13 && sledCd <= 0 && Hyp(P.x - Maps.SlHome.x, P.z - Maps.SlHome.y) < 2.6f) return "썰매 옆에 가만히 서면 타요";
-            return null;
+            return MI >= 15 ? RideHint4() : null;
         }
         float idleT; float SeatY(float x, float z, float top) => outH(x, z) + top - heroHip + .08f;
 
@@ -73,14 +73,14 @@ namespace SnowKick
         void Step3(float dt)
         {
             var mi = MoveInput(); bool still = mi.sqrMagnitude < .01f && P.sp < .4f && !P.rolling && P.fall <= 0 && P.kick <= 0 && !Busy; idleT = still ? idleT + dt : 0;
-            if (MI == 10) SummitStep(dt); else if (MI == 11) AvalStep(dt); else if (MI == 12) { LakeStep(dt); FishStep(dt); } else if (MI == 13) { SledStep(dt); RogueStep(dt); } else if (MI == 14) BearStep(dt);
+            if (MI == 10) SummitStep(dt); else if (MI == 11) AvalStep(dt); else if (MI == 12) { LakeStep(dt); FishStep(dt); } else if (MI == 13) { SledStep(dt); RogueStep(dt); } else if (MI == 14) BearStep(dt); else if (MI >= 15) Step4(dt);
         }
         /// 이벤트를 다시 만났을 때는 짧은 알림만
         void Ev3(string k, int coin, string first, string again, float x, float z, string icon = "o_star") { if (!EvHas(k)) EvDone(k, coin, first, x, z); else if (again != null) Toast(again, 3, icon); }
 
         void Build3()
         {
-            if (MI == 10) BuildWish(); else if (MI == 12) BuildFishing(); else if (MI == 13) BuildSled(); else if (MI == 14) BuildBears();
+            if (MI == 10) BuildWish(); else if (MI == 12) BuildFishing(); else if (MI == 13) BuildSled(); else if (MI == 14) BuildBears(); else if (MI >= 15) Build4();
         }
         void Scenery3()
         {
@@ -88,8 +88,10 @@ namespace SnowKick
             if (MI == 11)
             {
                 // 비탈 위: 눈이 잔뜩 쌓인 바위 능선 (여기서 산사태가 시작된다)
-                for (int i = 0; i < 24; i++) { float x = -25 + i * 2.2f, z = -30 - R1() * 2.6f, k = 2.6f + R1() * 1.8f; RockAt(x, outH(x, z) - .4f, z, k, R1() * 6.28f); put("mid", M(T(x, outH(x, z) + k * .66f, z), Sc(k * .62f, .6f, k * .5f)), SN); }
-                for (int i = 0; i < 14; i++) { float x = -24 + i * 3.7f, z = -34 - R1() * 2; put("mid", M(T(x, outH(x, z) + 1.6f, z), Sc(3.4f, 2.4f + R1(), 2.4f)), SN); }
+                bool rg = Has("ridge"); // 앞줄은 낮게, 뒷줄은 높게 겹쳐서 길게 이어진 능선
+                if (rg) for (int i = 0; i < 17; i++) { bool back = i >= 9; float x = back ? -23.5f + (i - 9) * 6.7f : -27 + i * 6.7f, z = back ? -33.6f - R1() * .8f : -30.2f - R1() * .9f; LaySize("ridge", x, outH(x, z) - .35f, z, (R1() - .5f) * .3f + (i % 3 == 1 ? Mathf.PI : 0), 8.6f + R1(), back ? 4.6f + R1() * 1.1f : 2.7f + R1() * .7f, 4); }
+                for (int i = 0; i < 24 && !rg; i++) { float x = -25 + i * 2.2f, z = -30 - R1() * 2.6f, k = 2.6f + R1() * 1.8f; RockAt(x, outH(x, z) - .4f, z, k, R1() * 6.28f); put("mid", M(T(x, outH(x, z) + k * .66f, z), Sc(k * .62f, .6f, k * .5f)), SN); }
+                for (int i = 0; i < 14 && !rg; i++) { float x = -24 + i * 3.7f, z = -34 - R1() * 2; put("mid", M(T(x, outH(x, z) + 1.6f, z), Sc(3.4f, 2.4f + R1(), 2.4f)), SN); }
                 Ring(20, 1.1f, (x, z, i) => { if (z > -26 && i % 2 == 1) Post(x, z); }); Cabin(29, 4, -1.2f, "#b98258", "#7d4c2b", .85f);
             }
             if (MI == 12) LakeScenery();
@@ -100,17 +102,19 @@ namespace SnowKick
                 void Flags(float x, float z, int i) { float h = outH(x, z); if (i % 3 == 0) { Post(x, z); return; } put("cyl", M(T(x, h, z), Sc(.06f, 1.35f, .06f)), i % 2 == 0 ? "#e0483e" : "#ffffff"); put("low", M(T(x, h + 1.37f, z), Sc(.1f, .06f, .1f)), SN); }
                 // 출발 문
                 Maps.SlAt(4.2f, out var g, out var gd); float ya = Mathf.Atan2(gd.x, gd.y), gh = outH(g.x, g.y);
-                foreach (var e in new[] { -1f, 1f }) { float x = g.x + Mathf.Cos(ya) * e * 2.3f, z = g.y - Mathf.Sin(ya) * e * 2.3f, h = outH(x, z); put("cyl", M(T(x, h, z), Sc(.1f, 3.1f, .1f)), WOOD); put("low", M(T(x, h + 3.12f, z), Sc(.16f, .1f, .16f)), SN); evBlock.Add(new Vector3(x, z, .4f)); }
-                put("box", M(T(g.x, gh + 2.7f, g.y), RY(ya), Sc(4.7f, .6f, .1f)), "#e0584e"); put("box", M(T(g.x, gh + 2.7f, g.y), RY(ya), Sc(3.6f, .2f, .13f)), "#fff3c4");
-                for (int i = 0; i < 6; i++) put("mid", M(T(g.x, gh + 3.04f, g.y), RY(ya), T(-1.95f + i * .78f, 0, 0), Sc(.46f, .15f, .22f)), SN);
+                bool gm = LaySize("sledgate", g.x, gh - .15f, g.y, ya, 5.6f, 3.9f, 1.05f);
+                foreach (var e in new[] { -1f, 1f }) { float x = g.x + Mathf.Cos(ya) * e * 2.3f, z = g.y - Mathf.Sin(ya) * e * 2.3f, h = outH(x, z); if (gm) { evBlock.Add(new Vector3(x, z, .42f)); continue; } put("cyl", M(T(x, h, z), Sc(.1f, 3.1f, .1f)), WOOD); put("low", M(T(x, h + 3.12f, z), Sc(.16f, .1f, .16f)), SN); evBlock.Add(new Vector3(x, z, .4f)); }
+                if (!gm) put("box", M(T(g.x, gh + 2.7f, g.y), RY(ya), Sc(4.7f, .6f, .1f)), "#e0584e"); if (!gm) put("box", M(T(g.x, gh + 2.7f, g.y), RY(ya), Sc(3.6f, .2f, .13f)), "#fff3c4");
+                for (int i = 0; i < 6 && !gm; i++) put("mid", M(T(g.x, gh + 3.04f, g.y), RY(ya), T(-1.95f + i * .78f, 0, 0), Sc(.46f, .15f, .22f)), SN);
             }
             if (MI == 14) BearScenery();
+            if (MI == 15) SprScenery(); else if (MI == 16) Ring(18, 1.1f, (x, z, i) => { if (i % 2 == 1) Post(x, z); }); else if (MI == 17) RanchScenery(); else if (MI == 18) RailScenery(); else if (MI == 19) TownScenery();
         }
         /// 이 맵에서만 있는 움직이는 것들을 지도에 점으로
         void Mini3(Action<float, float, int, Color32> dot)
         {
             Color32 white = new Color32(250, 246, 236, 255), red = new Color32(224, 72, 62, 255), gold = new Color32(255, 200, 60, 255), blue = new Color32(90, 160, 220, 255);
-            if (MI == 10) dot(Maps.WISH.x, Maps.WISH.y, 2, gold);
+            if (MI == 10) dot(Maps.WISH.x, Maps.WISH.y, 2, gold); if (MI >= 15) Mini4(dot);
             if (MI == 12) dot(Maps.HOLE.x, Maps.HOLE.y, 2, blue);
             if (MI == 13) { if (sledTr && !sledOn) dot(sledTr.localPosition.x, sledTr.localPosition.z, 2, red); if (rogueOn) dot(rogueX, rogueZ, 3, blue); }
             if (MI == 14) { if (cub != null) dot(cub.x, cub.z, 2, new Color32(196, 160, 110, 255)); if (mom != null && !mom.hide) dot(mom.x, mom.z, 3, mom.rage > 0 || mom.ch > 0 ? red : new Color32(150, 110, 70, 255)); }
@@ -118,8 +122,6 @@ namespace SnowKick
 
         // ═════════ 맵 11 별빛 산 정상 ═════════
         Transform wishT; float wishCd, wishSw, wishPh, aubT;
-        class Meteor { public float x, z, t, d, ang; public Transform tr; }
-        readonly List<Meteor> meteors = new List<Meteor>();
         void BuildWish()
         {
             float x = Maps.WISH.x, z = Maps.WISH.y; var b = EvP("소원 종", x, z); const float K = 3f;
@@ -139,7 +141,7 @@ namespace SnowKick
             BorderRope(Contour(.4f, .8f)); RimRocks(Contour(1.5f, 2.4f), 9, -1.2f);
             Ring(26, 1, (x, z, i) => { if (i % 4 == 0) Post(x, z); else if (i % 4 == 2) Ice(x, z, 1.2f); });
             // 꼭대기 깃발
-            { float x = 0, z = -21, h = outH(x, z); put("cyl", M(T(x, h, z), Sc(.08f, 3.8f, .08f)), "#c9a878"); put("box", M(T(x + .75f, h + 3.35f, z), Sc(1.5f, .85f, .04f)), "#e0584e"); for (int i = 0; i < 6; i++) RockAt(x + (R1() - .5f) * .7f, h + i * .1f - .15f, z + (R1() - .5f) * .7f, 1.1f - i * .12f, i); }
+            { float x = 0, z = -21, h = outH(x, z); if (!WindFlag(EvP("정상 깃발", x, z), 0, 4.2f)) { put("cyl", M(T(x, h, z), Sc(.08f, 3.8f, .08f)), "#c9a878"); put("box", M(T(x + .75f, h + 3.35f, z), Sc(1.5f, .85f, .04f)), "#e0584e"); } for (int i = 0; i < 6; i++) RockAt(x + (R1() - .5f) * .7f, h + i * .1f - .15f, z + (R1() - .5f) * .7f, 1.1f - i * .12f, i); }
             // 구름 바다와 멀리 보이는 봉우리
             put("cyl2", M(T(0, -7.6f, -3), Sc(95, .5f, 95)), "#c4d4f4");
             int n = BuildClouds() ? 0 : Mob ? 46 : 74; // 움직이는 구름(SKClouds.cs)을 쓸 수 있으면 멈춰 있는 구름은 안 만든다
@@ -150,7 +152,7 @@ namespace SnowKick
                 put("sph", M(T(x, y, z), Sc(k * 1.25f, k * .85f, k * 1.1f)), "#fbfcff");
                 for (int q = 0; q < 3; q++) { float b = w + q * 2.1f, m = k * (.55f + R1() * .25f); put("mid", M(T(x + Mathf.Sin(b) * k * 1.15f, y - k * .12f, z + Mathf.Cos(b) * k * .95f), Sc(m * 1.15f, m * .8f, m)), q == 1 ? "#edf2ff" : "#f8faff"); }
             }
-            for (int i = 0; i < 11; i++) { float a = i / 11f * 6.283f + R1() * .3f, r = 66 + R1() * 12, x = Mathf.Sin(a) * r, z = -3 + Mathf.Cos(a) * r, w = 7 + R1() * 6, hh = 13 + R1() * 11; put("cone", M(T(x, -8, z), Sc(w, hh, w)), "#8a96b4"); put("cone", M(T(x, -8 + hh * .6f, z), Sc(w * .42f, hh * .42f, w * .42f)), SN); }
+            for (int i = 0; i < 11; i++) { float a = i / 11f * 6.283f + R1() * .3f, r = 66 + R1() * 12, x = Mathf.Sin(a) * r, z = -3 + Mathf.Cos(a) * r, w = 7 + R1() * 6, hh = 13 + R1() * 11; if (LaySize("peak", x, -8.6f, z, R1() * 6.28f, w * 2.5f, hh * 1.05f, w * 2.3f)) continue; put("cone", M(T(x, -8, z), Sc(w, hh, w)), "#8a96b4"); put("cone", M(T(x, -8 + hh * .6f, z), Sc(w * .42f, hh * .42f, w * .42f)), SN); }
         }
         void SummitStep(float dt)
         {
@@ -163,18 +165,8 @@ namespace SnowKick
                 for (int n = Rnd < .3f ? 2 : 1; n > 0; n--) for (int k = 0; k < 30; k++)
                     {
                         float x = P.x + (Rnd - .5f) * 16, z = P.z + (Rnd - .5f) * 16; if (sd(x, z) > -1.2f || Hyp(x, z) < B.CAMP + 1.5f || Steep(x, z)) continue;
-                        var m = new Meteor { x = x, z = z, d = 1.2f + Rnd * .4f, ang = Rnd * 6.283f }; m.tr = Part.Pivot(mapRoot, "별똥별", new Vector3(x, 60, z));
-                        var s = LowPart(m.tr, "star", ModelMat("star"), new Vector3(0, -.3f, 0), .8f); if (!s) Glowify(EA(m.tr, "sph", "#fff1a8", Vector3.zero, Vector3.one * .3f)); Glowify(EA(m.tr, "cone", "#fff6b0", Vector3.zero, new Vector3(.2f, 3.4f, .2f)));
-                        meteors.Add(m); break;
+                        ShootStar(x, z, () => { shake = Mathf.Max(shake, .05f); Snd("cling"); SpawnOb("star", x, z, .9f + Rnd * .3f, .6f); Ev3("meteor", 180, "별똥별이 떨어졌어요! 별 조각을 눈덩이에 붙여 봐요.", null, x, z); }); break;
                     }
-            }
-            for (int i = meteors.Count - 1; i >= 0; i--)
-            {
-                var m = meteors[i]; m.t += dt; float u = Mathf.Clamp01(m.t / m.d), g = outH(m.x, m.z), dx = Mathf.Sin(m.ang) * 15, dz = Mathf.Cos(m.ang) * 15 - 8;
-                m.tr.localPosition = new Vector3(m.x + dx * (1 - u), g + .3f + 24 * (1 - u), m.z + dz * (1 - u)); m.tr.localRotation = Quaternion.FromToRotation(Vector3.up, new Vector3(dx, 24, dz)); // 꼬리가 날아온 쪽으로
-                if (m.t < m.d) continue;
-                Puff(m.x, .4f, m.z, 34, PGold, 3, 4, .06f, 1); Puff(m.x, .4f, m.z, 12, PGreen, 2, 3, .06f, 1.2f); shake = Mathf.Max(shake, .05f); Snd("cling"); Destroy(m.tr.gameObject); meteors.RemoveAt(i);
-                SpawnOb("star", m.x, m.z, .9f + Rnd * .3f, .6f); Ev3("meteor", 180, "별똥별이 떨어졌어요! 별 조각을 눈덩이에 붙여 봐요.", null, m.x, m.z);
             }
             // 소원 종: 차거나 눈덩이로 부딪치면 오로라가 핀다
             wishCd = Mathf.Max(0, wishCd - dt); wishSw = Mathf.Max(0, wishSw - dt * .22f); wishPh += dt * 7; aubT = Mathf.Max(0, aubT - dt);
@@ -184,7 +176,7 @@ namespace SnowKick
         }
         void RingWish()
         {
-            wishSw = 1; wishPh = 0; Snd("bell"); Later(.35f, () => Snd("bell", .6f)); Puff(Maps.WISH.x, 2, Maps.WISH.y, 50, PGold, 3, 3, .06f, 1.4f);
+            wishSw = 1; wishPh = 0; Snd("bell"); for (int i = 0; i < 26; i++) { float q = Rnd * 6.283f; Spark(STAR, J2U(Maps.WISH.x + Mathf.Sin(q) * .5f, outH(Maps.WISH.x, Maps.WISH.y) + 1.9f, Maps.WISH.y + Mathf.Cos(q) * .5f), new Vector3(Mathf.Sin(q) * 2.2f, 1 + Rnd * 2.4f, Mathf.Cos(q) * 2.2f), .12f + Rnd * .16f, 1 + Rnd * .9f, STARC[i % 5], 2.4f, 9 + Rnd * 8); } Later(.35f, () => Snd("bell", .6f)); Puff(Maps.WISH.x, 2, Maps.WISH.y, 50, PGold, 3, 3, .06f, 1.4f);
             if (wishCd > 0) return; // 40초에 한 번만 오로라와 코인
             wishCd = 40; aubT = 35; Snd("fan");
             if (!EvHas("wish")) EvDone("wish", 190, "댕~ 소원이 하늘에 닿았어요! 오로라가 피어올라요.", Maps.WISH.x, Maps.WISH.y);
@@ -264,11 +256,23 @@ namespace SnowKick
             Cabin(28, -12, -1.1f, "#9db4cf", "#5a6b86", .9f); Cabin(-27, 8, 1.2f, "#c98a9c", "#7a4a5c", .85f); Ring(18, 1.1f, (x, z, i) => { if (i % 2 == 1) Post(x, z); });
             // 낚시 구멍: 얼음 테두리와 물, 양동이
             float fx = Maps.HOLE.x, fz = Maps.HOLE.y, hh = outH(fx, fz);
+            bool hole = LaySize("fishhole", fx, hh - .07f, fz, .4f, 2.0f, .40f, 1.9f), set = SeatModel();
+            if (!hole) {
             put("cyl2", M(T(fx, hh + .01f, fz), Sc(.62f, .03f, .62f)), "#1d5278"); put("cyl2", M(T(fx, hh + .02f, fz), Sc(.5f, .03f, .5f)), "#2f77a4");
             for (int i = 0; i < 13; i++) { float a = i / 13f * 6.283f, k = .17f + R1() * .06f; put("low", M(T(fx + Mathf.Sin(a) * .7f, hh + .05f, fz + Mathf.Cos(a) * .7f), RY(R1() * 6), Sc(k * 1.35f, k * .8f, k)), i % 2 == 0 ? "#dff5ff" : "#b7e4f8"); }
+            }
+            if (set) return;
             put("tap", M(T(fx + 1.1f, hh, fz - .55f), Sc(.2f, .3f, .2f)), "#7a8aa6"); put("cyl2", M(T(fx + 1.1f, hh + .27f, fz - .55f), Sc(.15f, .02f, .15f)), "#5a9fc8"); put("sph", M(T(fx + 1.08f, hh + .32f, fz - .52f), RZ(.6f), Sc(.05f, .13f, .04f)), "#9fc4dc");
             // 의자
             float sx = Maps.SEAT.x, sz = Maps.SEAT.y; put("cyl2", M(T(sx, outH(sx, sz) + .3f, sz), Sc(.25f, .07f, .25f)), "#c08a54"); for (int i = 0; i < 3; i++) { float a = i * 2.094f; put("cyl", M(T(sx + Mathf.Sin(a) * .17f, outH(sx, sz), sz + Mathf.Cos(a) * .17f), Sc(.035f, .32f, .035f)), WOOD); }
+        }
+
+        /// 의자와 양동이 모델: 의자가 앉는 자리에 오고, 양동이는 오른쪽(카메라 쪽)에 놓인다
+        const float SETA = -1.15f; float SeatTop => Has("fishset") ? .43f : .37f;
+        bool SeatModel()
+        {
+            if (!Has("fishset")) return false; var s = Low("fishset").size; float sx = Maps.SEAT.x, sz = Maps.SEAT.y;
+            Lay("fishset", M(T(sx, outH(sx, sz), sz), RY(SETA), T(.17f, 0, 0), Sc(.86f / s.x, .45f / s.y, .6f / s.z))); return true;
         }
 
         // ── 얼음낚시: 의자 옆에 가만히 서면 앉고, 찌가 쑥 들어갈 때 KICK ──
@@ -276,7 +280,7 @@ namespace SnowKick
         static readonly string[] FN = { "코인 주머니", "묵직한 코인 주머니", "장식", "보물상자" };
         void BuildFishing()
         {
-            float sx = Maps.SEAT.x, sz = Maps.SEAT.y, fx = Maps.HOLE.x, fz = Maps.HOLE.y; evBlock.Add(new Vector3(fx, fz, .95f)); evBlock.Add(new Vector3(fx + 1.1f, fz - .55f, .35f));
+            float sx = Maps.SEAT.x, sz = Maps.SEAT.y, fx = Maps.HOLE.x, fz = Maps.HOLE.y; evBlock.Add(new Vector3(fx, fz, .95f)); if (Has("fishset")) evBlock.Add(new Vector3(sx + Mathf.Cos(SETA) * .45f, sz - Mathf.Sin(SETA) * .45f, .2f)); else evBlock.Add(new Vector3(fx + 1.1f, fz - .55f, .35f));
             var g = EvP("낚싯대", sx, sz); float a = Mathf.Atan2(fx - sx, fz - sz); g.localRotation = Quaternion.Euler(0, a * Mathf.Rad2Deg, 0);
             rodTr = Part.Pivot(g, "대", new Vector3(.12f, .62f, .3f)); EA(rodTr, "tap", "#8a5e3c", Vector3.zero, new Vector3(.028f, 1.25f, .028f)); EA(rodTr, "cyl", "#e0584e", new Vector3(0, -.05f, 0), new Vector3(.035f, .2f, .035f));
             lineTr = EA(g, "cyl", "#eef3ff", Vector3.zero, new Vector3(.007f, 1, .007f)); bobTr = Part.Pivot(g, "찌", new Vector3(0, .1f, Hyp(fx - sx, fz - sz))); EA(bobTr, "sph", "#e0483e", new Vector3(0, .05f, 0), Vector3.one * .085f); EA(bobTr, "sph", "#ffffff", Vector3.zero, new Vector3(.08f, .06f, .08f));
@@ -294,7 +298,7 @@ namespace SnowKick
         void FishSit(float dt)
         {
             if (MoveInput().sqrMagnitude > .09f) { FishUp(); return; }
-            P.x = Mathf.MoveTowards(P.x, Maps.SEAT.x, dt * 3); P.z = Mathf.MoveTowards(P.z, Maps.SEAT.y, dt * 3); P.sp = 0; P.y = SeatY(P.x, P.z, .37f); P.sit = true;
+            P.x = Mathf.MoveTowards(P.x, Maps.SEAT.x, dt * 3); P.z = Mathf.MoveTowards(P.z, Maps.SEAT.y, dt * 3); P.sp = 0; P.y = SeatY(P.x, P.z, SeatTop); P.sit = true;
             float ta = Mathf.Atan2(Maps.HOLE.x - Maps.SEAT.x, Maps.HOLE.y - Maps.SEAT.y); P.a = Mathf.LerpAngle(P.a * Mathf.Rad2Deg, ta * Mathf.Rad2Deg, Mathf.Min(1, dt * 10)) * Mathf.Deg2Rad;
             fishT += dt;
             if (!fishBite && fishT >= fishWait) { fishBite = true; fishT = 0; Pop("입질! 지금!", "hurt", Maps.HOLE.x, 1.3f, Maps.HOLE.y); Snd("tick", 30); Snd("cling"); shake = Mathf.Max(shake, .04f); }
@@ -393,10 +397,11 @@ namespace SnowKick
         void RogueEnd(float x, float z) { rogueOn = false; rogueT = 45 + Rnd * 25; Puff(x, rogueD / 2, z, 50, PSnow, 4, 4, .12f, 1.2f); Snd("burst", .6f); if (rogue) Destroy(rogue.gameObject); rogue = null; }
 
         // ═════════ 맵 15 북극곰 골짜기 ═════════
-        class Beast { public Transform t, body; public readonly Transform[] leg = new Transform[4]; public float x, z, a, ph, k, sit, tx, tz, w, hurt, cd, pc, pt, pa, rage, ch, big; public string st = "idle"; public Ball pb; public bool hide; }
+        class Beast { public Transform t, body; public readonly Transform[] leg = new Transform[4]; public float x, z, a, ph, k, sit, tx, tz, w, hurt, cd, pc, pt, pa, rage, ch, big; public string st = "idle"; public Ball pb; public bool hide; public LowData md; public Mesh me; public float S; public Vector3[] v, n; public float[] lw; public sbyte[] li; public Vector3[] hip; }
         Beast mom, cub; Transform toyTr; float toyX, toyZ, toyVx, toyVz, calmT, fedT, denCd; bool cubSaid;
-        class Chest { public Transform t, lid; public int i; public float open; }
+        class Chest { public Transform t, lid, gold; public int i; public float open; }
         readonly List<Chest> chests = new List<Chest>();
+        static void LidAt(Chest c) { c.lid.localRotation = Quaternion.Euler(-105 * c.open, 0, 0); if (c.gold && !c.gold.gameObject.activeSelf) c.gold.gameObject.SetActive(true); }
         bool ChestOpen(int i) => (S.chest ?? "").Contains("|" + i + "|");
         static readonly Vector2 MOMH = new Vector2(18.5f, -4.6f); // 엄마 곰이 지키는 굴 앞
 
@@ -405,6 +410,7 @@ namespace SnowKick
             for (int i = 0; i < Maps.DEN.Length; i++)
             {
                 float a = Maps.DEN[i].x, c = Maps.DEN[i].y, h = outH(a, c);
+                if (LaySize("bearden", a, h - .15f, c - .35f, 0, 5.7f, 3.7f, 5.1f)) { put("dome", M(T(a, h - .02f, c + .55f), Sc(.9f, 1.3f, .5f)), "#141a30"); continue; } // 굴 안쪽은 깊고 어둡게
                 for (int k = 0; k < 9; k++) { float q = Mathf.PI * .42f + k / 8f * Mathf.PI * 1.16f; RockAt(a + Mathf.Sin(q) * 1.75f, h - .25f, c + Mathf.Cos(q) * 1.65f, 2.5f + R1() * .5f, R1() * 6.28f); }
                 for (int k = 0; k < 6; k++) { float q = k * 1.047f; RockAt(a + Mathf.Sin(q) * .8f, h + .95f + (k % 2) * .15f, c - .1f + Mathf.Cos(q) * .75f, 2.1f, R1() * 6.28f); }
                 put("mid", M(T(a, h + 2.15f, c - .1f), Sc(1.75f, .55f, 1.55f)), SN); put("mid", M(T(a - 1.2f, h + 1.75f, c - .5f), Sc(1, .4f, 1.1f)), SN); put("mid", M(T(a + 1.2f, h + 1.75f, c - .5f), Sc(1, .4f, 1.1f)), SN);
@@ -420,6 +426,14 @@ namespace SnowKick
             for (int i = 0; i < Maps.DEN.Length; i++)
             {
                 var c = new Chest { i = i, t = EvP("보물상자", Maps.DEN[i].x, Maps.DEN[i].y + 1.95f, outH(Maps.DEN[i].x, Maps.DEN[i].y + 1.95f)) };
+                if (Has("chest") && Low("chestlid") != null)
+                {
+                    // 뚜껑은 뒤쪽 경첩에서 열리고, 안에는 금화가 가득하다
+                    const float K = .95f; LowPart(c.t, "chest", ModelMat("chest"), new Vector3(0, -.02f, 0), K); c.lid = Part.Pivot(c.t, "뚜껑", new Vector3(0, .47f * K - .02f, -.416f * K)); LowPart(c.lid, "chestlid", ModelMat("chest"), Vector3.zero, K);
+                    c.gold = Part.Pivot(c.t, "금화", new Vector3(0, .47f * K - .02f, 0)); EA(c.gold, "sph", "#f2b93d", Vector3.zero, new Vector3(.32f, .1f, .26f)); for (int k = 0; k < 7; k++) { float q = k * .9f; EA(c.gold, "cyl2", k % 2 == 0 ? "#ffd75e" : "#e9a92c", new Vector3(Mathf.Sin(q) * .17f, .06f, Mathf.Cos(q) * .13f), new Vector3(.075f, .025f, .075f), new Vector3(20 * Mathf.Cos(q), 0, -25 * Mathf.Sin(q))); }
+                    c.gold.gameObject.SetActive(false); if (ChestOpen(i)) { c.open = 1; LidAt(c); }
+                    chests.Add(c); continue;
+                }
                 EA(c.t, "box", "#a8683a", new Vector3(0, .17f, 0), new Vector3(.62f, .34f, .42f)); foreach (var e in new[] { -1f, 1f }) EA(c.t, "box", "#f2c14e", new Vector3(.2f * e, .17f, 0), new Vector3(.07f, .36f, .44f));
                 c.lid = Part.Pivot(c.t, "뚜껑", new Vector3(0, .34f, -.21f)); EA(c.lid, "box", "#b97846", new Vector3(0, .07f, .21f), new Vector3(.64f, .14f, .44f)); EA(c.lid, "box", "#f2c14e", new Vector3(0, .05f, .44f), new Vector3(.12f, .14f, .04f));
                 if (ChestOpen(i)) { c.open = 1; c.lid.localRotation = Quaternion.Euler(-105, 0, 0); }
@@ -429,6 +443,7 @@ namespace SnowKick
         Beast MakeBear(float k, float x, float z, bool baby)
         {
             const string W = "#f8f5ec", W2 = "#ebe5d6", BK = "#23222c", PK = "#f3b3ac"; var b = new Beast { k = k, x = x, z = z, t = Part.Pivot(mapRoot, baby ? "아기 곰" : "엄마 곰", Vector3.zero) }; b.t.localScale = Vector3.one * k; b.body = Part.Pivot(b.t, "몸", Vector3.zero);
+            if (BearModel(b, baby)) return b;
             float hd = baby ? 1.22f : 1; var q = new Baker(); // 아기는 머리가 더 크다
             q.Put("ball", M(T(0, .66f, -.05f), Sc(.56f, .5f, .74f)), W); q.Put("sph", M(T(0, .62f, -.78f), Sc(.12f)), W);
             var H = M(T(0, .9f, .66f), Sc(hd)); q.Put("ball", M(H, Sc(.38f, .35f, .36f)), W); q.Put("sph", M(H, T(0, -.09f, .3f), Sc(.19f, .145f, .16f)), W2); q.Put("sph", M(H, T(0, -.035f, .45f), Sc(.068f, .05f, .045f)), BK);
@@ -443,11 +458,37 @@ namespace SnowKick
             for (int i = 0; i < 4; i++) { b.leg[i] = Part.Pivot(b.t, "다리", new Vector3(L[i, 0], .5f, L[i, 1])); EA(b.leg[i], "cyl2", W, new Vector3(0, -.42f, 0), new Vector3(.17f, .45f, .18f)); EA(b.leg[i], "sph", W2, new Vector3(0, -.42f, .03f), new Vector3(.18f, .09f, .22f)); }
             return b;
         }
+        // ── 곰 모델: 한 덩어리라서, 다리 쪽 점들만 엉덩이·어깨를 축으로 부드럽게 휘어 걷게 한다 ──
+        bool BearModel(Beast b, bool baby)
+        {
+            string k = baby ? "bearcub" : "bearmom"; if (!Has(k)) return false; var d = b.md = Low(k); int n = d.v.Length;
+            b.S = baby ? 1.62f : 2.0f; // 모델 길이 1 → 게임 크기
+            b.v = new Vector3[n]; b.n = new Vector3[n]; b.lw = new float[n]; b.li = new sbyte[n]; float H = d.size.y, top = H * (baby ? .30f : .44f), low = H * (baby ? .14f : .20f), zf = 0, zb = 0, xs = 0; int cf = 0, cb = 0;
+            foreach (var p in d.v) if (p.y < H * .06f) { xs += Mathf.Abs(p.x); if (p.z > 0) { zf += p.z; cf++; } else { zb += p.z; cb++; } }
+            xs /= Mathf.Max(1, cf + cb); zf /= Mathf.Max(1, cf); zb /= Mathf.Max(1, cb); float mid = (zf + zb) / 2;
+            b.hip = new[] { new Vector3(-xs, top, zf), new Vector3(xs, top, zf), new Vector3(-xs, top, zb), new Vector3(xs, top, zb) };
+            for (int i = 0; i < n; i++) { var p = d.v[i]; b.li[i] = (sbyte)((p.z > mid ? 0 : 2) + (p.x > 0 ? 1 : 0)); b.lw[i] = Sm(top, low, p.y); }
+            b.me = new Mesh { name = Baker.TAG + k }; b.me.MarkDynamic(); b.me.vertices = d.v; b.me.normals = d.n; b.me.uv = d.uv; b.me.triangles = d.t; b.me.bounds = new Bounds(new Vector3(0, H * .5f, 0), Vector3.one * 2.4f);
+            var go = new GameObject(k); go.transform.SetParent(b.body, false); go.transform.localScale = Vector3.one * b.S; go.AddComponent<MeshFilter>().sharedMesh = b.me; go.AddComponent<MeshRenderer>().sharedMaterial = ModelMat(k); return true;
+        }
+        void BearPose(Beast b, float hop, float wk)
+        {
+            var d = b.md; float H = d.size.y; var R = Quaternion.Euler(-24 * b.sit + Mathf.Sin(tt * 1.8f) * 1.2f, 0, wk * 2.5f); var c = new Vector3(0, H * .45f, b.hip[2].z * .6f); var up = new Vector3(0, (hop - b.sit * .16f) / b.S, 0);
+            Quaternion q0 = Leg(0), q1 = Leg(1), q2 = Leg(2), q3 = Leg(3); Quaternion Leg(int i) => Quaternion.Euler(Mathf.Sin(b.ph + (i == 0 || i == 3 ? 0 : Mathf.PI)) * 22 * (1 - b.sit) - (i < 2 ? 0 : 50 * b.sit), 0, 0);
+            for (int i = 0; i < b.v.Length; i++)
+            {
+                var p = d.v[i]; var o = c + R * (p - c) + up; float w = b.lw[i];
+                if (w <= 0) { b.v[i] = o; b.n[i] = R * d.n[i]; continue; }
+                int l = b.li[i]; var h = b.hip[l]; var q = l == 0 ? q0 : l == 1 ? q1 : l == 2 ? q2 : q3; b.v[i] = o * (1 - w) + (h + q * (p - h)) * w; b.n[i] = q * d.n[i];
+            }
+            b.me.SetVertices(b.v, 0, b.v.Length, NOCHK); b.me.SetNormals(b.n, 0, b.n.Length, NOCHK);
+        }
+        const UnityEngine.Rendering.MeshUpdateFlags NOCHK = UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds | UnityEngine.Rendering.MeshUpdateFlags.DontValidateIndices;
         void DrawBeast(Beast b, float dt)
         {
             if (b.t.gameObject.activeSelf == b.hide) b.t.gameObject.SetActive(!b.hide); if (b.hide) return;
             float wk = Mathf.Sin(b.ph); b.t.localPosition = new Vector3(b.x, Mix(b.t.localPosition.y, TopY(b.x, b.z), Mathf.Min(1, dt * 10)), b.z); b.t.localRotation = Quaternion.Euler(0, b.a * Mathf.Rad2Deg, 0);
-            float hop = b.st == "play" || b.st == "chase" || b.rage > 0 ? Mathf.Abs(wk) * .09f : Mathf.Abs(wk) * .03f; b.body.localPosition = new Vector3(0, hop - b.sit * .16f, 0); b.body.localRotation = Quaternion.Euler(-24 * b.sit + Mathf.Sin(tt * 1.8f) * 1.2f, 0, wk * 2.5f);
+            float hop = b.st == "play" || b.st == "chase" || b.rage > 0 ? Mathf.Abs(wk) * .09f : Mathf.Abs(wk) * .03f; if (b.md != null) { BearPose(b, hop, wk); return; } b.body.localPosition = new Vector3(0, hop - b.sit * .16f, 0); b.body.localRotation = Quaternion.Euler(-24 * b.sit + Mathf.Sin(tt * 1.8f) * 1.2f, 0, wk * 2.5f);
             for (int i = 0; i < 4; i++) b.leg[i].localRotation = Quaternion.Euler(Mathf.Sin(b.ph + (i == 0 || i == 3 ? 0 : Mathf.PI)) * 24 * (1 - b.sit) - (i < 2 ? 0 : 62 * b.sit), 0, 0);
         }
         /// 목표 쪽으로 걷기. 남은 거리를 돌려준다
@@ -532,7 +573,8 @@ namespace SnowKick
         {
             for (int i = 0; i < chests.Count; i++)
             {
-                var c = chests[i]; if (ChestOpen(i)) { if (c.open < 1) { c.open = Mathf.Min(1, c.open + dt * 2.5f); c.lid.localRotation = Quaternion.Euler(-105 * c.open, 0, 0); } continue; }
+                var c = chests[i]; { var cp = c.t.localPosition; float cy = TopSoft(cp.x, cp.z) - .04f; if (Mathf.Abs(cp.y - cy) > .004f) { cp.y = Mix(cp.y, cy, Mathf.Min(1, dt * 6)); c.t.localPosition = cp; } } // 눈 위에 얹혀 있다가 눈을 치우면 내려온다
+                if (ChestOpen(i)) { if (c.open < 1) { c.open = Mathf.Min(1, c.open + dt * 2.5f); LidAt(c); } continue; }
                 float ex = Maps.DEN[i].x, ez = Maps.DEN[i].y + 2.6f; if (Busy || P.rolling || P.fall > 0 || denCd > 0 || Hyp(P.x - ex, P.z - ez) > 1.35f) continue;
                 bool quiet = !P.run;
                 if (fedT > 0 || isNight && quiet)
@@ -555,6 +597,7 @@ namespace SnowKick
         {
             float fx = P.x + Mathf.Sin(P.a) * .9f, fz = P.z + Mathf.Cos(P.a) * .9f;
             if (MI == 10 && Hyp(fx - Maps.WISH.x, fz - Maps.WISH.y) < 1.7f) { RingWish(); return; }
+            if (MI >= 15) { Kick4(dia); return; }
             if (MI != 14 || dia > 0 || cub == null) return;
             bool hit(float x, float z, float r) { float dx = x - P.x, dz = z - P.z, d = Hyp(dx, dz); return d < r && (dx * Mathf.Sin(P.a) + dz * Mathf.Cos(P.a)) > d * .2f; }
             if (hit(toyX, toyZ, 1.8f))

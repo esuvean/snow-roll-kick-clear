@@ -10,7 +10,7 @@ namespace SnowKick.EditorTools
     {
         // 숫자를 올리면 유니티가 모델과 그림을 새 설정으로 다시 가져온다
         public override uint GetVersion() => 5;
-        static readonly string[] BIG = { "waterfall_basecolor", "cavedoor_basecolor", "cavewall_basecolor", "pillar_basecolor", "icicles" };
+        static readonly string[] BIG = { "waterfall_basecolor", "cavedoor_basecolor", "cavewall_basecolor", "pillar_basecolor", "bearden_basecolor", "icicles" };
 
         string P => assetPath.Replace('\\', '/');
         bool IsHero()

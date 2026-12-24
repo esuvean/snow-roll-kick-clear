@@ -275,7 +275,7 @@ namespace SnowKick
             if (snowfall)
             {
                 var vel = snowfall.velocityOverLifetime;
-                vel.x = new ParticleSystem.MinMaxCurve(Mix(-.3f, 3.5f, wxStorm), Mix(.6f, 6.5f, wxStorm));
+                float sx = Mathf.Sin(flagA); vel.x = new ParticleSystem.MinMaxCurve(Mix(-.3f, 3.5f * sx, wxStorm), Mix(.6f, 6.5f * sx, wxStorm));
             }
         }
     }

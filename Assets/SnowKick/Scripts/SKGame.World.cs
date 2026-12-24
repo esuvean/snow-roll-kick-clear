@@ -429,7 +429,7 @@ namespace SnowKick
         /// 테두리를 따라가는 점들. f = 다른 모양으로 따라가기, 시작점과 방향을 주면 안쪽 구멍도 따라간다
         List<Vector2> Contour(float off, float st, Func<float, float, float> f = null, float sx = 0, float sz = float.NaN, int dir = -1)
         {
-            if (f == null) f = sd;
+            if (f == null) f = MI == 19 ? Maps.TownRim : sd; // 마을은 집을 빼고 바깥 테두리만 따라간다
             Vector3 g(float x, float z) { const float e = .02f; float s = f(x, z); return new Vector3((f(x + e, z) - s) / e, (f(x, z + e) - s) / e, s); }
             float X = sx, Z = float.IsNaN(sz) ? MD.wz + 36 : sz; int guard = 0;
             while (f(X, Z) > off && guard++ < 4000) Z += .05f * dir;
@@ -462,6 +462,7 @@ namespace SnowKick
                 if (NoScenery(x, z) || s < 2.8f || sd(x, z - 3) < .8f && s < 7 || sd(x, z - 7) < -1) continue;
                 n++; float k = .85f + R1() * .75f;
                 bool bl = VM == 1 ? n % 3 == 0 : VM == 2 ? n % 5 == 0 : false;
+                if (MI == 16 && n % 5 != 0) { if (!PlaceModel("birch", x, outH(x, z) - .05f, z, 4.3f * k, true, R1() * 6.28f)) Birch(x, z, k * 1.25f, s > 5); continue; } // 자작나무 숲
                 if (PlaceModel(bl ? "bloom" : "pine", x, outH(x, z) - .05f, z, (bl ? 3.6f : 3.3f) * k, true, R1() * 6.28f)) continue;
                 if (bl) Bloom(x, z, k * 1.15f, VM == 2 ? new[] { "#ffe3c9", "#fff3e4", "#ffd2d8" } : null, s > 5);
                 else Tree(x, z, k, s > 5);
@@ -483,7 +484,7 @@ namespace SnowKick
             for (int i = 0; i < ps.Count; i++)
             {
                 var v = ps[i]; var w = ps[(i + 1) % ps.Count]; float h = outH(v.x, v.y);
-                if ((w - v).magnitude > 4 || MI == 14 && Maps.DenD(v.x, v.y) < 2.7f || MI == 7 && InCave(v.x * .97f + Maps.CAVE.x * .03f, v.y * .97f + Maps.CAVE.y * .03f)) continue; // 동굴 안은 바위벽이라 울타리가 없다
+                if ((w - v).magnitude > 4 || MI == 14 && Maps.DenD(v.x, v.y) < 2.7f || MI == 18 && (Mathf.Abs(v.y - Maps.RAIL) < 1.9f || (v.y - Maps.RAIL) * (w.y - Maps.RAIL) < 0) || MI == 7 && InCave(v.x * .97f + Maps.CAVE.x * .03f, v.y * .97f + Maps.CAVE.y * .03f)) continue; // 동굴 안은 바위벽이라 울타리가 없다
                 if (VM < 3)
                 {
                     put("cyl", M(T(v.x, h, v.y), Sc(.085f, .72f, .085f)), "#a87c55"); put("low", M(T(v.x, h + .74f, v.y), Sc(.13f, .08f, .13f)), SN);
@@ -593,7 +594,8 @@ namespace SnowKick
                 f.localRotation = Quaternion.Euler(Mathf.Sin(ph * .8f) * 4, 0, Mathf.Sin(ph * .6f + i) * (i < 3 ? 5 : 14) - side * 16);
                 f.localScale = new Vector3(k / squash, h * squash, k / squash);
             }
-            if (Rnd < .4f) Puff(B.FIRE.x + (Rnd - .5f) * .3f, .5f, B.FIRE.y + (Rnd - .5f) * .3f, 1, PFire, .2f, 1.8f, .03f, .8f);
+            if (SparkOn()) { if (Rnd < Time.deltaTime * 13) { float fa = Rnd * 6.283f; Spark(Rnd < .4f ? STAR : DOT, J2U(B.FIRE.x + Mathf.Cos(fa) * .22f, outH(B.FIRE.x, B.FIRE.y) + .5f + Rnd * .3f, B.FIRE.y + Mathf.Sin(fa) * .22f), new Vector3((Rnd - .5f) * .7f, 1.1f + Rnd * 1.1f, (Rnd - .5f) * .5f), .045f + Rnd * .06f, 1 + Rnd * .9f, Rnd < .5f ? FIREC : STARC[0], -.25f, 7 + Rnd * 8); } }
+            else if (Rnd < .4f) Puff(B.FIRE.x + (Rnd - .5f) * .3f, .5f, B.FIRE.y + (Rnd - .5f) * .3f, 1, PFire, .2f, 1.8f, .03f, .8f);
         }
 
         // ───────── 붙일 물건 ─────────
@@ -781,7 +783,8 @@ namespace SnowKick
             ["h2"] = new Vector2(4.1f, .2f), ["h3"] = new Vector2(-4.3f, .2f), ["mail"] = new Vector2(-1.6f, -3.9f), ["sign"] = new Vector2(-.6f, 4.8f), ["sled"] = new Vector2(3.3f, 3.5f),
             ["birdh"] = new Vector2(-1.9f, 3.9f), ["fountain"] = new Vector2(1.0f, 2.5f), ["family"] = new Vector2(2.6f, -.5f) };
         static readonly Dictionary<string, float> VR = new Dictionary<string, float> { ["h1"] = 1.05f, ["h2"] = 1.05f, ["h3"] = 1.05f, ["bench"] = .8f, ["fountain"] = .75f, ["family"] = .6f };
-        bool PlOn(string id) { var d = Dex.All.Find(e => e.t == "v" && e.k == id); if (d == null) return false; int ix = Dex.Index(d.r, d.i); return S.dex[ix] > 0 && !S.hid[ix]; }
+        string onlyK; int onlyIx = -1; // 새로 얻은 장식 하나만 놓을 때 쓴다
+        bool PlOn(string id) { if (onlyIx >= 0 && id != onlyK) return false; var d = Dex.All.Find(e => e.t == "v" && e.k == id); if (d == null) return false; int ix = Dex.Index(d.r, d.i); return S.dex[ix] > 0 && !S.hid[ix]; }
         public int DexN { get { int n = 0; foreach (var v in S.dex) if (v > 0) n++; return n; } }
         public string VillageLevel
         {
@@ -816,12 +819,20 @@ namespace SnowKick
             return true;
         }
 
+        /// 새 장식 하나를 얻었을 때: 광장을 통째로 다시 만들지 않고 그것만 놓는다 (다시 만들면 화면이 멈칫한다)
+        void AddVillage(int ix, string k)
+        {
+            if (!villageRoot || k == "crown" && PlOn("topper") || k == "alamp" && PlOn("lamp")) { RefreshVillage(); return; } // 더 좋은 것으로 바뀌는 장식만 다시 만든다
+            if (k == "topper" && PlOn("crown") || k == "lamp" && PlOn("alamp")) return;
+            onlyIx = ix; onlyK = k; try { RefreshVillage(); } finally { onlyIx = -1; onlyK = null; }
+            if (mapRoot && (k == "aurora" || k == "tlit")) BuildShopLights();
+        }
         public void RefreshVillage()
         {
-            if (worldRoot == null) return;
-            DestroyBaked(villageRoot);
+            if (worldRoot == null) return; bool one = onlyIx >= 0;
+            if (!one) DestroyBaked(villageRoot);
             var keep = bk; bk = new Baker(); long sv = seed; seed = 5;
-            villageBlock.Clear();
+            if (!one) villageBlock.Clear();
             float dx0 = B.DECO.x, dz0 = B.DECO.y, h = outH(dx0, dz0), K = B.DECOK;
             // 트리 장식
             int oi = 0;
@@ -829,7 +840,7 @@ namespace SnowKick
             {
                 if (d.t != "o") continue;
                 int ix = Dex.Index(d.r, d.i); var p = DSpot[oi % DSpot.Count]; oi++;
-                if (S.dex[ix] == 0 || S.hid[ix]) continue;
+                if (S.dex[ix] == 0 || S.hid[ix] || one && ix != onlyIx) continue;
                 var m = M(T(dx0 + p.x, h + p.y, dz0 + p.z), RY(Mathf.Atan2(p.x, p.z)));
                 Orn(m, d.k, d.c);
             }
@@ -876,7 +887,7 @@ namespace SnowKick
             if (PlOn("arch") && !VMod("v_arch", new Vector2(-.9f, -5), 3.2f, false, 0)) { float z0 = -5, X0 = -.9f; foreach (var s in new[] { -1f, 1f }) put("cyl", A(X0 + 1.35f * s, z0, Sc(.09f, 1.6f, .09f)), "#eef3ff"); for (int i = 0; i < 13; i++) { float a = Mathf.PI * i / 12, x = X0 + Mathf.Cos(a) * 1.35f, y = 1.6f + Mathf.Sin(a) * .9f; put("sph", M(T(x, outH(x, z0) + y, z0), Sc(.13f)), i % 2 == 1 ? "#7fd6c4" : "#eef3ff"); } StarD(M(T(X0, outH(X0, z0) + 2.62f, z0), Sc(.16f))); }
             if (PlOn("fly")) for (int i = 0; i < 14; i++) { float a = i * .449f, r = 2.6f + Mathf.Sin(i * 1.3f) * 1.2f, y = 2.2f + i % 3 * .4f; put("tiny", M(T(Mathf.Cos(a) * r - .4f, y, Mathf.Sin(a) * r + .4f), Sc(.09f, .09f, .02f)), "#dff3ff"); }
             if (PlOn("pots")) foreach (var px in new[] { -1.2f, -.4f }) { if (px > -1 && VMod("v_pots", new Vector2(-4.1f, 1.4f), .9f, false, 0)) continue; if (px < -1 && LoadModel("v_pots") != null) continue; var m = A(px - 3.3f, 1.4f); put("cyl", M(m, Sc(.14f, .26f, .14f)), "#d0784a"); for (int i = 0; i < 4; i++) { float a = i * 1.57f; put("sph", M(m, T(Mathf.Cos(a) * .07f, .36f, Mathf.Sin(a) * .07f), Sc(.08f)), "#3f8f6c"); put("sph", M(m, T(Mathf.Cos(a + .6f) * .08f, .43f, Mathf.Sin(a + .6f) * .08f), Sc(.045f)), px > -1 ? "#ff8fae" : "#e0483e"); } }
-            villageRoot = bk.Make("마을 꾸미기", worldRoot).transform;
+            var made = bk.Make("마을 꾸미기", one ? villageRoot : worldRoot).transform; if (!one) villageRoot = made;
             // 트리포 모델로 바꾼 장식들
             foreach (var v in vMods)
             {
@@ -885,7 +896,7 @@ namespace SnowKick
                 t.localPosition = new Vector3(v.p.x, outH(v.p.x, v.p.y), v.p.y); t.localRotation = Quaternion.Euler(0, v.a * Mathf.Rad2Deg, 0);
             }
             vMods.Clear();
-            if (mapRoot) BuildShopLights();
+            if (mapRoot && !one) BuildShopLights();
             bk = keep; seed = sv;
         }
         void Orn(Matrix4x4 m, string k, Color c)

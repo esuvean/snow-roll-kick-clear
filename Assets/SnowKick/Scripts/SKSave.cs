@@ -33,6 +33,7 @@ namespace SnowKick
         public bool[] dexDone = new bool[6];
         public EggSave egg = new EggSave();
         public MapStore[] store = new MapStore[20];
+        public int dog; // 맵 18 목장 강아지: 0 처음, 1 친구, 2 떠남
         public string swept = "", chest = ""; // chest = 맵 15에서 연 보물상자
         public bool[] seen60 = new bool[20];
 

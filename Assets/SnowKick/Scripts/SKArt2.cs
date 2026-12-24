@@ -144,19 +144,48 @@ namespace SnowKick
             return true;
         }
 
-        // ───────── 흔들리는 깃발 (맵 10) ─────────
-        readonly List<Transform> windFlags = new List<Transform>();
-        bool WindFlag(Transform pole, int i)
+        // ───────── 바람 깃발 ─────────
+        //  깃대는 가만히 서 있고 천만 움직인다. 천은 바람이 부는 쪽으로 돌아가고, 세게 불면 쭉 펴져서 빠르게 물결치고, 잔잔하면 축 처진다
+        class Cloth { public Transform t; public int i; }
+        readonly List<Cloth> windFlags = new List<Cloth>();
+        readonly Mesh[] clothM = new Mesh[3]; Vector3[] clothV, clothN; // 물결 모양 3가지를 깃발들이 나눠 쓴다
+        const float POLEX = -.1567f, POLEZ = -.0126f, CLOTHL = .4566f;  // 모델에서 깃대 가운데와 천 길이
+        float flagA = Mathf.PI / 2, flagS = .2f, flagT;                 // 깃발이 날리는 방향(라디안)과 세기 0~1
+
+        /// 모든 깃발이 같이 쓰는 바람: 돌풍이 불면 그 방향으로 돌아가고, 멎으면 그쪽을 본 채로 처진다
+        void FlagWind(float dt)
         {
-            if (!Has("windflag")) return false;
-            var t = LowPart(pole, "windflag", ModelMat("windflag"), new Vector3(0, -.08f, 0), 2.5f); windFlags.Add(t); return true;
+            float s = wdOn ? Mathf.Clamp01(.45f + wdV * .5f) : Mathf.Max(.16f + .05f * Mathf.Sin(tt * .7f), wdV * .6f); if (MD.wind <= 0) s = .22f + .08f * Mathf.Sin(tt * .5f); s = Mathf.Max(s, wxStorm * .6f);
+            flagS = Mix(flagS, s, 1 - Mathf.Exp(-dt * (s > flagS ? 3.5f : 1.2f))); if (wdOn) flagA = Mathf.LerpAngle(flagA * Mathf.Rad2Deg, wdA * Mathf.Rad2Deg, 1 - Mathf.Exp(-dt * 3)) * Mathf.Deg2Rad;
+            flagT += dt * Mix(2.2f, 13, flagS); // 바람이 셀수록 빨리 펄럭인다
+        }
+        /// 깃발 i 가 바라볼 각도: 다 같이 바람 쪽이고, 저마다 아주 조금씩만 다르게 흔들린다
+        Quaternion FlagYaw(int i) => Quaternion.Euler(0, flagA * Mathf.Rad2Deg - 90 + Mathf.Sin(flagT * .23f + i * 1.7f) * Mix(5, 3, flagS), 0);
+        bool WindFlag(Transform pole, int i, float k = 2.5f)
+        {
+            if (!Has("windflag") || Low("windcloth") == null) return false; var mat = ModelMat("windflag");
+            LowPart(pole, "windflag", mat, new Vector3(-POLEX * k, -.08f, -POLEZ * k), k);
+            var d = Low("windcloth"); int m = i % 3; if (!clothM[m]) { clothM[m] = LowMake(d, 1); clothM[m].name = "깃발 천 " + m; clothM[m].MarkDynamic(); clothM[m].bounds = new Bounds(new Vector3(0, .6f, 0), Vector3.one * 1.3f); }
+            var go = new GameObject("깃발 천"); go.transform.SetParent(pole, false); go.transform.localPosition = new Vector3(0, -.08f, 0); go.transform.localScale = Vector3.one * k; go.AddComponent<MeshFilter>().sharedMesh = clothM[m]; go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            windFlags.Add(new Cloth { t = go.transform, i = i }); return true;
         }
         void WindFlagStep()
         {
-            for (int i = 0; i < windFlags.Count; i++)
+            if (windFlags.Count == 0) return; foreach (var f in windFlags) if (f.t) f.t.localRotation = FlagYaw(f.i);
+            var d = Low("windcloth"); int n = d.v.Length; if (clothV == null || clothV.Length != n) { clothV = new Vector3[n]; clothN = new Vector3[n]; }
+            float droop = (1 - flagS) * (1 - flagS) * 1.05f, amp = Mix(.018f, .058f, flagS), kw = Mix(9, 15, flagS); // 처지는 정도, 물결 높이, 물결 촘촘함
+            for (int m = 0; m < 3; m++)
             {
-                var f = windFlags[i]; if (!f) continue; float w = wdOn ? wdV : .25f, t = Time.time;
-                f.localRotation = Quaternion.Euler(Mathf.Sin(t * 2.3f + i) * 2.5f * (1 + w), -18 + Mathf.Sin(t * 1.7f + i * 1.3f) * 14 * (1 + w), -4 * w + Mathf.Sin(t * 4.1f + i * .7f) * 2.2f * (1 + w));
+                if (!clothM[m]) continue; float ph = flagT + m * 2.1f;
+                for (int i = 0; i < n; i++)
+                {
+                    var p = d.v[i]; float u = Mathf.Clamp01((p.x - .05f) / (CLOTHL - .05f)); if (u <= 0) { clothV[i] = p; clothN[i] = d.n[i]; continue; }
+                    // 깃대에 묶인 곳은 그대로, 끝으로 갈수록 크게
+                    float g = u * (.35f + .65f * u), a = p.x * kw - ph + p.y * 2.5f, w = Mathf.Sin(a) * amp * g + Mathf.Sin(a * .53f + 1) * amp * .5f * g, sl = Mathf.Cos(a) * amp * g * kw;
+                    float dr = droop * (.35f + .65f * u) + Mathf.Sin(ph * .8f - u * 2) * .05f * u * (.4f + flagS), c = Mathf.Cos(dr), s = Mathf.Sin(dr), x = p.x - .05f;
+                    clothV[i] = new Vector3(.05f + x * c, p.y - x * s, p.z + w); var q = d.n[i]; q = new Vector3(q.x * c + q.y * s - q.z * sl, q.y * c - q.x * s, q.z + q.x * sl); clothN[i] = q.normalized;
+                }
+                clothM[m].SetVertices(clothV, 0, n, NOCHK); clothM[m].SetNormals(clothN, 0, n, NOCHK);
             }
         }
 

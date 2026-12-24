@@ -11,7 +11,7 @@ namespace SnowKick
         public int[] PSnow, PParty, PGold, PFire, PGreen, PIce;
         ParticleSystem snowfall;
 
-        ParticleSystem MakePs(string name, Color c, float grav, string mesh = "tiny", int max = 3000)
+        ParticleSystem MakePs(string name, Color c, float grav, string mesh = "tiny", int max = 1200)
         {
             var go = new GameObject("효과 " + name);
             var ps = go.AddComponent<ParticleSystem>();
@@ -24,16 +24,20 @@ namespace SnowKick
             var r = go.GetComponent<ParticleSystemRenderer>();
             r.renderMode = ParticleSystemRenderMode.Mesh; r.mesh = Geo.Mesh(mesh); r.sharedMaterial = Mats.Get(c);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            if (mesh == "box" || mesh == "cyl2") { main.startSize3D = true; main.startRotation3D = true; } // 납작한 종이·코인은 빙글빙글 돌며 난다
             ps.Play();
             return ps;
         }
-        int AddPs(string n, string hex, float grav) { fxs.Add(MakePs(n, Pal.H(hex), grav)); return fxs.Count - 1; }
+        /// 모양: 색종이(box)와 코인(cyl2)은 납작하게, 얼음은 뾰족하게
+        readonly List<Vector3> fxS = new List<Vector3>();
+        int AddPs(string n, string hex, float grav, string mesh = "tiny") { fxs.Add(MakePs(n, Pal.H(hex), grav, mesh)); fxS.Add(mesh == "box" ? new Vector3(1.5f, .16f, .95f) : mesh == "cyl2" ? new Vector3(.95f, .28f, .95f) : Vector3.zero); return fxs.Count - 1; }
+        static Vector3 Rot3() => new Vector3(Rnd * 360, Rnd * 360, Rnd * 360);
 
         void SetupFx()
         {
             PSnow = new[] { AddPs("눈", "#f2f6ff", 1.1f) };
-            PParty = new[] { AddPs("금", "#ffc83a", .9f), AddPs("빨강", "#f2667a", .9f), AddPs("파랑", "#6cc6f2", .9f), AddPs("초록", "#8de07a", .9f) };
-            PGold = new[] { AddPs("코인", "#ffcf45", 1.2f) };
+            PParty = new[] { AddPs("금", "#ffc83a", .55f, "box"), AddPs("빨강", "#f2667a", .55f, "box"), AddPs("파랑", "#6cc6f2", .55f, "box"), AddPs("초록", "#8de07a", .55f, "box"), AddPs("보라", "#b79af0", .55f, "box") };
+            PGold = new[] { AddPs("코인", "#ffcf45", 1.2f, "cyl2") };
             PFire = new[] { AddPs("불티", "#ffa13a", -.15f) };
             PIce = new[] { AddPs("얼음 조각", "#a5dcf7", 1.3f) };
             PGreen = new[] { AddPs("반짝", "#fff1a8", 0) };
@@ -49,17 +53,18 @@ namespace SnowKick
 
         public void Puff(float x, float y, float z, int n, int[] cols, float v = 3, float up = 4, float s = .05f, float l = 1.2f)
         {
-            float gy = outH(x, z);
+            float gy = outH(x, z); if (n >= 5) PuffGlow(x, y, z, n, cols, v, up, s);
             for (int i = 0; i < n; i++)
             {
-                float a = Rnd * 6.3f, q = Rnd * v;
+                float a = Rnd * 6.3f, q = Rnd * v; int pi = cols[i % cols.Length];
                 var ep = new ParticleSystem.EmitParams
                 {
                     position = J2U(x, y + gy, z),
                     velocity = J2U(Mathf.Cos(a) * q, up * (.4f + Rnd * .8f), Mathf.Sin(a) * q),
                     startSize = s * (.5f + Rnd) * 1.6f, startLifetime = l * (.6f + Rnd * .6f), applyShapeToPosition = false
                 };
-                fxs[cols[i % cols.Length]].Emit(ep, 1);
+                var fs = fxS[pi]; if (fs.x > 0) { ep.startSize3D = fs * (ep.startSize * 1.25f); ep.rotation3D = Rot3(); ep.angularVelocity3D = Rot3() * 2 - Vector3.one * 360; ep.startLifetime *= 1.25f; }
+                fxs[pi].Emit(ep, 1);
             }
         }
         void BurstFx(float x, float y, float z, float R, int n)
@@ -76,6 +81,9 @@ namespace SnowKick
                 };
                 fxs[PSnow[0]].Emit(ep, 1);
             }
+            // 눈구름이 확 부풀고, 땅에는 고리가 퍼지고, 얼음 가루가 반짝인다
+            Dust(x, y * .7f, z, Mob ? 9 : 14, R * .7f, 2.2f + R * 1.3f, .8f); Dust(x, .15f, z, Mob ? 7 : 11, R, 3.4f + R * 1.6f, .65f);
+            Shock(x, z, R * 1.1f + .4f, ICEC, 1); Shock(x, z, R * .7f + .3f, DUSTC, .9f); Stars(x, y, z, Mob ? 10 : 18, R, 2.6f + R, ICEP, 1.35f);
         }
         void CoinFx(float x, float y, float z, int n) => Puff(x, y, z, n, PGold, 2.5f, 6, .07f, 1.1f);
         void SparkleFx(Ball b)

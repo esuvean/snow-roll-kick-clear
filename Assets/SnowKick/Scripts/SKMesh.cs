@@ -164,6 +164,13 @@ namespace SnowKick
             var all = new List<int>(); foreach (var c in order) all.AddRange(sub[c]);
             me.SetTriangles(all, 0); me.RecalculateBounds(); return me;
         }
+        /// 모든 색을 팔레트 그림 한 장으로 칠한 메시 (재질 하나로 그린다)
+        public Mesh BuildPal(System.Func<Color, Vector2> uv)
+        {
+            var me = new Mesh { indexFormat = IndexFormat.UInt32 }; var u = new Vector2[v.Count]; var all = new List<int>();
+            foreach (var c in order) { var w = uv(c); foreach (int i in sub[c]) u[i] = w; all.AddRange(sub[c]); }
+            me.SetVertices(v); me.SetNormals(n); me.uv = u; me.SetTriangles(all, 0); me.RecalculateBounds(); return me;
+        }
         public Mesh Build(out Material[] mats)
         {
             var me = new Mesh { indexFormat = IndexFormat.UInt32 };

@@ -10,10 +10,10 @@ namespace SnowKick
 
     public class Ball
     {
-        public float ck, sink, sk, x, z, g, rt, xd, ov, stR = -1, inv, show, kt, kx, kz, rec, isl, en = -1, ex = -1, wob, vx, vz, warned, isp, px = float.NaN, pz, lh;
+        public float ck, sink, sk, mlt, mlw, x, z, g, rt, xd, ov, stR = -1, inv, show, kt, kx, kz, rec, isl, en = -1, ex = -1, wob, vx, vz, warned, isp, px = float.NaN, pz, lh;
         public readonly SKGame.SlideMem sl = new SKGame.SlideMem(); // 절벽 옆에서 미끄러지던 방향
         public int n, cnt, bank, cn, ms = 1, add;
-        public bool head, hitCamp;
+        public bool head, hitCamp; public bool Gone => sink > 0 || mlt > 0; // 가라앉거나 녹는 중
         public Quaternion R = Quaternion.identity;
         public List<Stuck> st = new List<Stuck>();
         public Transform root, vis;
@@ -172,7 +172,7 @@ namespace SnowKick
 
         void Stash()
         {
-            var o = S.store[MI]; o.has = true; o.m = PackSnow();
+            storeNew[MI] = true; var o = S.store[MI]; o.has = true; o.m = PackSnow();
             o.balls.Clear();
             foreach (var b in balls)
             {
@@ -185,13 +185,21 @@ namespace SnowKick
             o.miles = S.miles; o.cleared = S.cleared; o.round = S.round; o.doneRound = S.doneRound; o.pc = Mathf.FloorToInt(CleanPct * 100);
         }
 
+        readonly bool[] storeNew = new bool[20]; // 아직 저장 안 한 맵
+        /// 조금 있다가 저장: 눈덩이가 터지는 것처럼 바쁜 순간을 피한다
+        void SaveSoon() => saveT = Mathf.Max(saveT, 28.8f);
+        /// 처음부터 다시 할 때 맵마다 저장한 것도 지운다
+        void WipeMaps() { for (int i = 0; i < 20; i++) { PlayerPrefs.DeleteKey("snowkick-m" + i); storeNew[i] = false; } }
         public void Save()
         {
             if (!started) return;
             try
             {
                 S.x = climb.on ? climb.x1 : P.x; S.z = climb.on ? climb.z1 : P.z; S.a = P.a; S.map = MI; Stash();
-                PlayerPrefs.SetString("snowkick-v1", JsonUtility.ToJson(S));
+                // 맵마다 따로 저장하고, 바뀐 맵만 새로 쓴다 (스무 개를 통째로 쓰면 그 순간 화면이 멈칫한다)
+                var all = S.store; S.store = null; string js; try { js = JsonUtility.ToJson(S); } finally { S.store = all; }
+                for (int i = 0; i < all.Length; i++) if (storeNew[i]) { PlayerPrefs.SetString("snowkick-m" + i, JsonUtility.ToJson(all[i])); storeNew[i] = false; }
+                PlayerPrefs.SetString("snowkick-v1", js);
                 PlayerPrefs.Save(); SavedUI();
             }
             catch (Exception e) { Debug.LogWarning(e); }
@@ -203,7 +211,8 @@ namespace SnowKick
                 var s = PlayerPrefs.GetString("snowkick-v1", "");
                 if (string.IsNullOrEmpty(s)) return false;
                 S = JsonUtility.FromJson<SaveState>(s); if (S == null) { S = new SaveState(); return false; }
-                S.Fix(); Enter(S.map);
+                S.Fix(); for (int i = 0; i < 20; i++) { var ms = PlayerPrefs.GetString("snowkick-m" + i, ""); if (ms != "") S.store[i] = JsonUtility.FromJson<MapStore>(ms) ?? S.store[i]; else storeNew[i] = S.store[i].has; } // 예전 저장은 한 파일에 다 들어 있었다
+                Enter(S.map);
                 P.x = S.x; P.z = S.z; P.a = S.a; if (sd(P.x, P.z) > .3f || Steep(P.x, P.z)) { P.x = B.FIRE.x; P.z = 1.9f; }
                 P.y = outH(P.x, P.z); return true;
             }
@@ -265,7 +274,7 @@ namespace SnowKick
         void Near()
         {
             float d = 1e9f; ball = null;
-            foreach (var b in balls) { if (b.sink > 0) continue; float e = Hyp(b.x - P.x, b.z - P.z) - rad(b.g); if (e < d) { d = e; ball = b; } }
+            foreach (var b in balls) { if (b.Gone) continue; float e = Hyp(b.x - P.x, b.z - P.z) - rad(b.g); if (e < d) { d = e; ball = b; } }
         }
         bool Facing(Ball b) => Mathf.Cos(Mathf.Atan2(b.x - P.x, b.z - P.z) - P.a) > .25f;
 
@@ -359,7 +368,7 @@ namespace SnowKick
             for (int bi = balls.Count - 1; bi >= 0; bi--)
             {
                 if (bi >= balls.Count) continue; var o = balls[bi];
-                if (o == b || o.sink > 0 || b.sink > 0 || MD.cliff && Mathf.Abs(outH(o.x, o.z) - outH(b.x, b.z)) > .9f) continue; // 다른 층에 있는 눈덩이는 안 닿는다
+                if (o == b || o.Gone || b.Gone || MD.cliff && Mathf.Abs(outH(o.x, o.z) - outH(b.x, b.z)) > .9f) continue; // 다른 층에 있는 눈덩이는 안 닿는다
                 if (b == ball && P.rolling && !b.head && !o.head && Hyp(o.x - b.x, o.z - b.z) < rad(b.g) + rad(o.g) + .04f) { Merge(b, o); continue; } // 닿기만 해도 합체
                 float dx = o.x - b.x, dz = o.z - b.z, d = Mathf.Max(.01f, Hyp(dx, dz)), m = rad(b.g) + rad(o.g) - d;
                 if (m <= 0) continue;
@@ -377,14 +386,14 @@ namespace SnowKick
             foreach (var q in o.st) { if (q.tr) q.tr.SetParent(b.root, true); b.st.Add(q); }
             o.st.Clear(); b.stR = -1; Trim(b);
             b.bank += o.bank; b.n += o.n; b.cnt += o.cnt; b.ov = Mathf.Max(b.ov, o.ov); b.cn += o.cn;
-            Puff(o.x, rad(o.g), o.z, 30, PSnow, 2.5f, 3, .07f, 1);
+            Puff(o.x, rad(o.g), o.z, 30, PSnow, 2.5f, 3, .07f, 1); Shock(b.x, b.z, rad(b.g) + .4f, ICEC, .6f);
             RemoveBall(o);
             setD(b, D); b.ms = Mathf.FloorToInt(D * 2); b.wob = 1;
             Pop("합체!", "", b.x, dia(b) + .6f, b.z); Snd("item"); shake = Mathf.Max(shake, .15f);
         }
         void RemoveBall(Ball b)
         {
-            balls.Remove(b); if (ball == b) ball = null;
+            balls.Remove(b); if (ball == b) { ball = null; P.rolling = false; Kroll = false; }
             foreach (var q in b.st) if (q.tr) Destroy(q.tr.gameObject);
             if (b.root) Destroy(b.root.gameObject);
         }
@@ -467,6 +476,7 @@ namespace SnowKick
             o.s = 1; bool first = !o.paid; o.paid = true;
             combo = comboT > 0 ? Mathf.Min(combo + 1, 14) : 0; comboT = 1.6f; Snd("stick", (int)combo);
             Puff(o.x, .3f, o.z, o.need > 1.5f ? 26 : 8, PSnow, 1.5f + o.r, 2.5f, .06f, .7f);
+            { float ty = Mathf.Min(R * 1.2f, .5f + o.r); int c0 = spk.Count; Spark(RING, J2U(o.x, outH(o.x, o.z) + ty, o.z), Vector3.zero, .16f + o.r * .3f, .32f, STARC[1], 0, 0, 5.5f); if (spk.Count > c0) spk[c0].al = .7f; Stars(o.x, ty, o.z, o.need > 1.5f ? 7 : 4, .12f + o.r * .4f, 1.5f + o.r, STARC); } // 뽁! 하고 붙는 느낌
             if (o.need > 2) shake = Mathf.Max(shake, .12f);
             int v = t.c > 0 ? coinV(t.c * o.k) * (boostT > 0 ? 2 : 1) : 0;
             StickTo(b, o.t, o.k, o.i, dx, Mathf.Min(R, o.r + .15f) - R, dz, v);
@@ -569,7 +579,7 @@ namespace SnowKick
             }
             if (S.tut == 3) TutNext();
             if (EggNear(b)) { EG.vy = 5; EggSay("우와아, 뻥!!", 2.4f); }
-            Save();
+            SaveSoon();
         }
 
         // 청소 게이지는 굴리는 즉시 오른다. 1%마다 숫자가 뜨고, 구간을 넘으면 바로 보상
@@ -579,7 +589,7 @@ namespace SnowKick
             if (pc > Mathf.FloorToInt((float)(cleaned - add) / TOTAL * 100 + 1e-6f)) { Pop($"청소 {pc}%", "green", x, y, z); Snd("tick", pc); CleanHop(); }
             int ms = S.miles, sum = 0;
             while (ms < 4 && now >= (ms + 1) / 4f - 1e-6f) { int c = MD.mile[ms++]; sum += c; Toast($"청소 {ms * 25}% 달성! 코인 +{c}"); }
-            if (sum > 0) { S.miles = ms; S.coin += sum; Pop($"+{sum}", "coin", x, y, z); Snd("fan"); Save(); }
+            if (sum > 0) { S.miles = ms; S.coin += sum; Pop($"+{sum}", "coin", x, y, z); Snd("fan"); Puff(x, y, z, 70, PParty, 3.6f, 5.5f, .07f, 1.5f); SaveSoon(); }
         }
 
         public bool Give(int ra, int id, bool quiet = false)
@@ -596,7 +606,7 @@ namespace SnowKick
                     if (!S.dexDone[5]) { bool a5 = true; for (int r = 0; r < 5; r++) a5 &= S.dexDone[r]; if (a5) { S.dexDone[5] = true; S.coin += B.dexAll; Toast($"도감 50종 모두 완성! 코인 +{B.dexAll}"); } }
                 }
             }
-            if (nw) { RefreshVillage(); Puff(B.DECO.x, 1.3f, B.DECO.y, 36, PParty, 2.2f, 3, .06f, 1.2f); }
+            if (nw) { AddVillage(idx, d.k); Puff(B.DECO.x, 1.3f, B.DECO.y, 36, PParty, 2.2f, 3, .06f, 1.2f); }
             return nw;
         }
 
